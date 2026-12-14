@@ -1,7 +1,8 @@
 const fs = require('fs');
 const path = require('path');
 
-const logDir = path.resolve('./data/logs');
+const appRoot = path.resolve(__dirname, '..', '..');
+const logDir = path.resolve(appRoot, process.env.LOG_DIR || './data/logs');
 if (!fs.existsSync(logDir)) {
   fs.mkdirSync(logDir, { recursive: true });
 }

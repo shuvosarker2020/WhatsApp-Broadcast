@@ -2,6 +2,11 @@
 
 All notable changes to **WhatsBroadcast Enterprise** are tracked here and tagged in GitHub (`vX.Y.Z`).
 
+## [1.0.2] - 2026-12-14
+### Fixed & Improved
+- Resolved `.env`, SQLite DB, uploads, backups, WhatsApp `wa_session`, and logs relative to the application root (`__dirname`) in `src/config/config.js` and `src/utils/logger.js` instead of `process.cwd()`.
+- Added explicit `cwd: __dirname` in `ecosystem.config.js` so hosting under `/opt/WhatsApp-Broadcast` works regardless of which working directory starts Node/PM2.
+
 ## [1.0.1] - 2026-12-14
 ### Fixed & Improved
 - Removed hardcoded `PORT` / `HOST` overrides from `ecosystem.config.js` so PM2 respects any free port set in `.env` (for hosting alongside existing apps on ports `3000`, `8080`, etc. without Docker).

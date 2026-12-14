@@ -1,10 +1,16 @@
-require('dotenv').config();
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 
+const appRoot = path.resolve(__dirname, '..', '..');
+require('dotenv').config({ path: path.join(appRoot, '.env') });
+
+function resolveAppPath(rawPath, defaultRelative) {
+  return path.resolve(appRoot, rawPath || defaultRelative);
+}
+
 const nodeEnv = process.env.NODE_ENV || 'development';
-const dbPath = path.resolve(process.env.DATABASE_PATH || './data/whatsapp_broadcast.db');
+const dbPath = resolveAppPath(process.env.DATABASE_PATH, './data/whatsapp_broadcast.db');
 
 function resolveJwtSecret() {
   const configured = (process.env.JWT_SECRET || '').trim();
@@ -60,9 +66,9 @@ module.exports = {
   jwtSecret: resolveJwtSecret(),
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '24h',
   dbPath,
-  uploadDir: path.resolve(process.env.UPLOAD_DIR || './data/uploads'),
-  backupDir: path.resolve(process.env.BACKUP_DIR || './data/backups'),
-  sessionDir: path.resolve(process.env.SESSION_DIR || './data/wa_session'),
+  uploadDir: resolveAppPath(process.env.UPLOAD_DIR, './data/uploads'),
+  backupDir: resolveAppPath(process.env.BACKUP_DIR, './data/backups'),
+  sessionDir: resolveAppPath(process.env.SESSION_DIR, './data/wa_session'),
   maxUploadSizeBytes: (parseInt(process.env.MAX_UPLOAD_SIZE_MB, 10) || 25) * 1024 * 1024,
   minBroadcastDelayMs: parseInt(process.env.MIN_BROADCAST_DELAY_MS, 10) || 2000,
   maxBroadcastDelayMs: parseInt(process.env.MAX_BROADCAST_DELAY_MS, 10) || 4000,
