@@ -12,10 +12,7 @@ module.exports = {
       max_memory_restart: '512M',
       kill_timeout: 10000,
       env: {
-        NODE_ENV: 'production',
-        PORT: 4000,
-        HOST: '0.0.0.0',
-        ENABLE_DEMO_LOGIN: 'false'
+        NODE_ENV: 'production'
       }
     }
   ]

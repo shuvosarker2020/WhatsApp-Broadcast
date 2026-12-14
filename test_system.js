@@ -34,9 +34,10 @@ async function runTests() {
   try {
     // 1. Test Healthcheck & Static Landing Page
     console.log('Testing GET /api/health & GET /...');
+    const expectedVersion = require('./package.json').version;
     const health = await request('/api/health');
-    if (health.status !== 200 || health.json?.status !== 'ok') {
-      throw new Error(`Healthcheck failed: status ${health.status}`);
+    if (health.status !== 200 || health.json?.status !== 'ok' || health.json?.version !== expectedVersion) {
+      throw new Error(`Healthcheck failed: status ${health.status}, body ${health.text}`);
     }
     const landing = await request('/');
     if (landing.status !== 200 || !landing.text.includes('WhatsBroadcast')) {

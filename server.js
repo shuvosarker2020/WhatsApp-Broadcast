@@ -7,6 +7,7 @@ const cors = require('cors');
 const cookieParser = require('cookie-parser');
 const { Server } = require('socket.io');
 
+const { version: appVersion } = require('./package.json');
 const config = require('./src/config/config');
 const logger = require('./src/utils/logger');
 const db = require('./src/db/database');
@@ -122,6 +123,7 @@ app.get('/api/health', (req, res) => {
     res.json({
       success: true,
       status: 'ok',
+      version: appVersion,
       environment: config.nodeEnv,
       whatsappStatus: baileysManager.status,
       uptimeSeconds: Math.round(process.uptime())

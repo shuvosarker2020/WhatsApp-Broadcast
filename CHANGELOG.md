@@ -1,0 +1,17 @@
+# Changelog
+
+All notable changes to **WhatsBroadcast Enterprise** are tracked here and tagged in GitHub (`vX.Y.Z`).
+
+## [1.0.1] - 2026-12-14
+### Fixed & Improved
+- Removed hardcoded `PORT` / `HOST` overrides from `ecosystem.config.js` so PM2 respects any free port set in `.env` (for hosting alongside existing apps on ports `3000`, `8080`, etc. without Docker).
+- Exposed `version` in `GET /api/health` for verifying the active release on live servers.
+- Documented non-Docker multi-port server deployment and GitHub version/tag workflow in `README.md`.
+
+## [1.0.0] - 2026-12-14
+### Added & Hardened
+- Enterprise dashboard for WhatsApp Group Broadcasting (text, images, documents, video, audio) supporting 1,000+ groups and concurrent users.
+- Strict Role-Based Access Control (RBAC): normal users dispatch approved read-only templates (`/api/broadcast/start`) without rewriting messages; admins manage templates, gateway QR, backups, and user accounts.
+- Security hardening: gated demo auto-login (`ENABLE_DEMO_LOGIN=false`), automatic cryptographic `.jwt_secret` fallback, JWT-authenticated Socket.IO rooms and `/uploads`, Helmet CSP, `trust proxy` support, rate limiters, audit logs, and graceful SQLite WAL + Baileys shutdown.
+- Node 24 non-keepAlive IPv4 `fetchAgent` + Baileys media error diagnostics and live delivery stream failure reporting.
+- Live hosting configs: `.env.example`, `ecosystem.config.js`, `Dockerfile`, `.dockerignore`, and `.gitignore`.

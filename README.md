@@ -96,28 +96,36 @@ npm test
 
 ---
 
-## 🌐 Live Server Deployment Guide
+## 🌐 Live Server Deployment Guide (No Docker Required)
+
+You can run this application **directly on your existing server alongside apps on ports `3000`, `8080`, etc. without Docker** by assigning any unused port in `.env`.
 
 ### Option A: VPS / Linux Server with PM2 & Nginx (HTTPS)
-1. **Install dependencies & configure `.env`**:
+1. **Pick a free port on your server** (avoid `3000`, `8080`, etc.):
+   ```bash
+   ss -tulpn | grep LISTEN
+   ```
+   Choose an unused port (for example `4000`, `4001`, or `5000`).
+2. **Install dependencies & configure `.env`**:
    ```bash
    git clone https://github.com/shuvosarker2020/WhatsApp-Broadcast.git
    cd WhatsApp-Broadcast
    npm ci --omit=dev
    cp .env.example .env
-   # Set a strong JWT_SECRET, ENABLE_DEMO_LOGIN=false, TRUST_PROXY=1
+   # Set PORT=4000 (or your chosen free port), a strong JWT_SECRET, ENABLE_DEMO_LOGIN=false, TRUST_PROXY=1
    ```
-2. **Start with PM2 (`instances: 1`)**:
-   > **Important**: Always run **1 process instance** (`instances: 1` in `ecosystem.config.js`). WhatsApp Multi-Device allows only one WebSocket connection per linked session; clustering multiple workers causes `440 connectionReplaced` disconnects.
+3. **Start with PM2 (`instances: 1`)**:
+   > **Important**: Always run **1 process instance** (`instances: 1` in `ecosystem.config.js`). WhatsApp Multi-Device allows only one WebSocket connection per linked session; clustering multiple workers causes `440 connectionReplaced` disconnects. `ecosystem.config.js` reads `PORT` and other settings directly from your `.env` file.
    ```bash
    npx pm2 start ecosystem.config.js
    npx pm2 save
    ```
-3. **Nginx Reverse Proxy (WebSocket + 25MB Upload Support)**:
+4. **Nginx Reverse Proxy (WebSocket + 25MB Upload Support)**:
+   Route a subdomain (e.g. `wa.yourdomain.com`) to `http://127.0.0.1:4000` (replace `4000` with your `.env` `PORT`) without disturbing apps on `3000` or `8080`:
    ```nginx
    server {
        listen 80;
-       server_name your-domain.com;
+       server_name wa.yourdomain.com;
 
        client_max_body_size 30M;
 
@@ -134,14 +142,14 @@ npm test
        }
    }
    ```
-   Enable HTTPS via Certbot (`sudo certbot --nginx -d your-domain.com`). The server automatically enables `Secure` cookies when `X-Forwarded-Proto: https` is present.
+   Enable HTTPS via Certbot (`sudo certbot --nginx -d wa.yourdomain.com`). The server automatically enables `Secure` cookies when `X-Forwarded-Proto: https` is present.
 
-### Option B: Docker
+### Option B: Docker (Optional)
 ```bash
 docker build -t whatsbroadcast .
 docker run -d \
   --name whatsbroadcast \
-  -p 4000:4000 \
+  -p 127.0.0.1:4000:4000 \
   -e JWT_SECRET="your_long_random_secret_here" \
   -e ENABLE_DEMO_LOGIN="false" \
   -v $(pwd)/data:/app/data \
@@ -149,6 +157,32 @@ docker run -d \
   whatsbroadcast
 ```
 Mount `/app/data` as a persistent volume so SQLite (`whatsapp_broadcast.db`), WhatsApp linked credentials (`wa_session/`), uploaded media (`uploads/`), and backups (`backups/`) persist across restarts.
+
+---
+
+## 🔖 GitHub Versioning & Server Update Workflow
+
+Track every change and release cleanly in GitHub:
+1. **Commit changes locally**:
+   ```bash
+   git add .
+   git commit -m "Describe your change"
+   ```
+2. **Bump & tag the new version (`package.json` + Git tag)**:
+   ```bash
+   npm version patch   # bumps 1.0.1 -> 1.0.2 and creates git tag v1.0.2
+   ```
+3. **Push code and version tags to GitHub**:
+   ```bash
+   git push origin main --tags
+   ```
+4. **Update the live server without downtime to WhatsApp session/DB**:
+   ```bash
+   cd /var/www/whatsbroadcast
+   git pull origin main
+   npm ci --omit=dev
+   pm2 restart whatsbroadcast-enterprise
+   ```
 
 ---
 
