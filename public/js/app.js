@@ -1,0 +1,2483 @@
+// WhatsBroadcast Enterprise App Controller
+
+function escapeHtml(str) {
+  if (str === null || str === undefined) return '';
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+const App = {
+  state: {
+    user: null,
+    currentTab: 'broadcast',
+    broadcastMessageType: 'text',
+    selectedTemplateId: null,
+    currentAttachedFile: null,
+    templates: [],
+    groups: [],
+    groupCategories: [],
+    selectedGroupIds: new Set(),
+    showSelectedOnly: false,
+    groupRenderLimit: 200,
+    dirRenderLimit: 200,
+    activeJobId: null,
+    waStatus: {
+      status: 'disconnected',
+      qrCode: null,
+      connectedUser: null,
+      simulationMode: false,
+      groupsCount: 0
+    },
+    waPollTimer: null,
+    isConnectingWa: false,
+    confirmCallback: null,
+    backups: [],
+    historyJobs: [],
+    auditLogs: [],
+    usersList: []
+  },
+
+  async init() {
+    this.setupEventListeners();
+    this.setupDelegatedEvents();
+    this.setupInputListeners();
+
+    // Check existing login
+    const token = API.getToken();
+    const storedUser = API.getUser();
+
+    if (token && storedUser) {
+      this.state.user = storedUser;
+      try {
+        const res = await API.getMe();
+        this.state.user = res.user;
+        API.setUser(res.user);
+        this.renderApp();
+      } catch (err) {
+        this.renderLogin();
+      }
+    } else {
+      this.renderLogin();
+    }
+  },
+
+  setupEventListeners() {
+    window.addEventListener('auth:expired', () => {
+      this.showToast('Session expired. Please log in again.', 'warning');
+      this.stopWaStatusPolling();
+      if (window.SocketClient) SocketClient.disconnect();
+      this.renderLogin();
+    });
+
+    window.addEventListener('wa:status-change', (e) => {
+      const prevStatus = this.state.waStatus.status;
+      const prevGroupsCount = this.state.waStatus.groupsCount || 0;
+      this.state.waStatus = e.detail;
+      this.updateWaStatusBadge();
+      this.updateQrModal();
+
+      // Reload groups automatically when WhatsApp connects or syncs participating groups
+      if (
+        this.state.user &&
+        ((prevStatus !== 'connected' && e.detail.status === 'connected') ||
+          (e.detail.groupsCount && e.detail.groupsCount !== prevGroupsCount))
+      ) {
+        this.refreshGroupsData();
+      }
+    });
+
+    window.addEventListener('broadcast:progress', (e) => {
+      this.updateLiveBroadcastProgress(e.detail);
+    });
+
+    window.addEventListener('broadcast:completed', (e) => {
+      this.onBroadcastCompleted(e.detail);
+    });
+
+    window.addEventListener('broadcast:cancelled', (e) => {
+      this.onBroadcastCancelled(e.detail);
+    });
+  },
+
+  setupDelegatedEvents() {
+    document.addEventListener('click', (e) => {
+      // 1. Navigation Tabs
+      const tabEl = e.target.closest('[data-tab]');
+      if (tabEl) {
+        e.preventDefault();
+        const tab = tabEl.getAttribute('data-tab');
+        if (tab) this.switchTab(tab);
+        return;
+      }
+
+      // 2. Message Type Pills
+      const msgTypeEl = e.target.closest('[data-msg-type]');
+      if (msgTypeEl) {
+        e.preventDefault();
+        const type = msgTypeEl.getAttribute('data-msg-type');
+        if (type) this.setBroadcastMessageType(type);
+        return;
+      }
+
+      // 3. Formatting Buttons
+      const formatEl = e.target.closest('[data-format-prefix]');
+      if (formatEl) {
+        e.preventDefault();
+        const prefix = formatEl.getAttribute('data-format-prefix') || '';
+        const suffix = formatEl.getAttribute('data-format-suffix') || '';
+        this.insertFormatTag(prefix, suffix);
+        return;
+      }
+
+      // 4. Insert Text / Placeholder / Emoji Buttons
+      const insertEl = e.target.closest('[data-insert-text]');
+      if (insertEl) {
+        e.preventDefault();
+        const text = insertEl.getAttribute('data-insert-text') || '';
+        const targetId = insertEl.getAttribute('data-insert-target') || 'broadcast-message-text';
+        this.insertTextIntoElement(targetId, text);
+        return;
+      }
+
+      // 5. Action Buttons
+      const actionEl = e.target.closest('[data-action]');
+      if (actionEl) {
+        const action = actionEl.getAttribute('data-action');
+        if (action === 'open-wa-modal') { e.preventDefault(); this.openWaModal(); }
+        else if (action === 'close-wa-modal') { e.preventDefault(); this.closeWaModal(); }
+        else if (action === 'wa-refresh-qr') { e.preventDefault(); this.triggerWaConnect(true); }
+        else if (action === 'wa-disconnect') { e.preventDefault(); this.triggerWaDisconnect(); }
+        else if (action === 'open-save-template-modal') { e.preventDefault(); this.openSaveTemplateModal(); }
+        else if (action === 'close-save-template-modal') { e.preventDefault(); this.closeSaveTemplateModal(); }
+        else if (action === 'clear-composer') { e.preventDefault(); this.clearBroadcastComposer(); }
+        else if (action === 'remove-broadcast-file') { e.preventDefault(); this.removeBroadcastFile(); }
+        else if (action === 'close-confirm-modal') { e.preventDefault(); this.closeConfirmModal(); }
+        else if (action === 'accept-confirm-modal') { e.preventDefault(); this.acceptConfirmModal(); }
+        else if (action === 'search-groups-now') { e.preventDefault(); this.filterBroadcastGroups(); }
+        else if (action === 'clear-group-search') { e.preventDefault(); this.clearGroupSearch(); }
+        else if (action === 'select-matching-groups') { e.preventDefault(); this.selectMatchingGroups(); }
+        else if (action === 'deselect-matching-groups') { e.preventDefault(); this.deselectMatchingGroups(); }
+        else if (action === 'toggle-selected-only') { e.preventDefault(); this.toggleSelectedOnlyFilter(); }
+        else if (action === 'select-all-groups') { e.preventDefault(); this.selectAllGroups(); }
+        else if (action === 'deselect-all-groups') { e.preventDefault(); this.deselectAllGroups(); }
+        else if (action === 'show-all-filtered-groups') {
+          e.preventDefault();
+          this.state.groupRenderLimit = 5000;
+          this.filterBroadcastGroups();
+        }
+        else if (action === 'show-all-dir-groups') {
+          e.preventDefault();
+          this.state.dirRenderLimit = 5000;
+          this.filterGroupsDirectory();
+        }
+        else if (action === 'start-broadcast') { e.preventDefault(); this.launchBroadcast(); }
+        else if (action === 'cancel-broadcast') { e.preventDefault(); this.cancelActiveBroadcast(); }
+        else if (action === 'open-create-template-modal') { e.preventDefault(); this.openCreateTemplateModal(); }
+        else if (action === 'close-create-template-modal') { e.preventDefault(); this.closeCreateTemplateModal(); }
+        else if (action === 'close-edit-template-modal') { e.preventDefault(); this.closeEditTemplateModal(); }
+        else if (action === 'open-quick-paste-modal') { e.preventDefault(); this.openQuickPasteModal(); }
+        else if (action === 'close-quick-paste-modal') { e.preventDefault(); this.closeQuickPasteModal(); }
+        else if (action === 'open-add-group-modal') { e.preventDefault(); this.openAddGroupModal(); }
+        else if (action === 'close-add-group-modal') { e.preventDefault(); this.closeAddGroupModal(); }
+        else if (action === 'close-edit-group-modal') { e.preventDefault(); this.closeEditGroupModal(); }
+        else if (action === 'open-import-groups-modal') { e.preventDefault(); this.openImportGroupsModal(); }
+        else if (action === 'close-import-groups-modal') { e.preventDefault(); this.closeImportGroupsModal(); }
+        else if (action === 'sync-groups') { e.preventDefault(); this.syncLiveGroups(); }
+        else if (action === 'create-backup') { e.preventDefault(); this.triggerCreateBackup(); }
+        else if (action === 'open-create-user-modal') { e.preventDefault(); this.openCreateUserModal(); }
+        else if (action === 'close-create-user-modal') { e.preventDefault(); this.closeCreateUserModal(); }
+        else if (action === 'close-job-details-modal') { e.preventDefault(); this.closeJobDetailsModal(); }
+        else if (action === 'refresh-history') { e.preventDefault(); this.loadHistoryView(); }
+        else if (action === 'toggle-mobile-drawer') {
+          e.preventDefault();
+          const d = document.getElementById('mobile-drawer');
+          if (d) d.classList.toggle('hidden');
+        }
+        else if (action === 'close-mobile-drawer') {
+          e.preventDefault();
+          const d = document.getElementById('mobile-drawer');
+          if (d) d.classList.add('hidden');
+        }
+        else if (action === 'logout') { e.preventDefault(); this.handleLogout(); }
+        else if (action === 'use-template') {
+          e.preventDefault();
+          const id = parseInt(actionEl.getAttribute('data-id'), 10);
+          if (!isNaN(id)) this.useTemplateInDispatcher(id);
+        }
+        else if (action === 'edit-template') {
+          e.preventDefault();
+          const id = parseInt(actionEl.getAttribute('data-id'), 10);
+          if (!isNaN(id)) this.openEditTemplateModal(id);
+        }
+        else if (action === 'delete-template') {
+          e.preventDefault();
+          const id = parseInt(actionEl.getAttribute('data-id'), 10);
+          if (!isNaN(id)) this.deleteTemplate(id);
+        }
+        else if (action === 'edit-group') {
+          e.preventDefault();
+          const id = parseInt(actionEl.getAttribute('data-id'), 10);
+          if (!isNaN(id)) this.openEditGroupModal(id);
+        }
+        else if (action === 'delete-group') {
+          e.preventDefault();
+          const id = parseInt(actionEl.getAttribute('data-id'), 10);
+          if (!isNaN(id)) this.deleteGroup(id);
+        }
+        else if (action === 'delete-backup') {
+          e.preventDefault();
+          const fn = actionEl.getAttribute('data-filename');
+          if (fn) this.deleteBackup(fn);
+        }
+        else if (action === 'view-job-details') {
+          e.preventDefault();
+          const id = parseInt(actionEl.getAttribute('data-id'), 10);
+          if (!isNaN(id)) this.viewJobDetails(id);
+        }
+        else if (action === 'toggle-user-status') {
+          e.preventDefault();
+          const id = parseInt(actionEl.getAttribute('data-id'), 10);
+          const next = parseInt(actionEl.getAttribute('data-next-active'), 10);
+          if (!isNaN(id)) this.toggleUserStatus(id, next);
+        }
+      }
+    });
+
+    // Delegated Change Listener for checkboxes
+    document.addEventListener('change', (e) => {
+      const groupCb = e.target.closest('input[type="checkbox"][data-group-id]');
+      if (groupCb) {
+        const id = parseInt(groupCb.getAttribute('data-group-id'), 10);
+        if (!isNaN(id)) {
+          this.toggleGroupSelection(id, groupCb);
+        }
+      }
+    });
+  },
+
+  setupInputListeners() {
+    // 1. Broadcast Template Dropdown & Message Inputs
+    const tplSelect = document.getElementById('broadcast-template-select');
+    if (tplSelect) {
+      tplSelect.addEventListener('change', (e) => this.onTemplateDropdownChange(e.target.value));
+    }
+
+    const txtFileInput = document.getElementById('load-txt-file-input');
+    if (txtFileInput) {
+      txtFileInput.addEventListener('change', (e) => this.loadTextFile(e));
+    }
+
+    const mediaInput = document.getElementById('broadcast-media-file-input');
+    if (mediaInput) {
+      mediaInput.addEventListener('change', (e) => this.onBroadcastFileSelected(e));
+    }
+
+    const msgTextarea = document.getElementById('broadcast-message-text');
+    if (msgTextarea) {
+      msgTextarea.addEventListener('input', () => this.updateBroadcastLivePreview());
+
+      // Allow dropping a .txt file straight into the textarea
+      msgTextarea.addEventListener('dragover', (e) => {
+        if (this.state.user?.role !== 'admin') return;
+        e.preventDefault();
+        msgTextarea.classList.add('ring-2', 'ring-emerald-500/40', 'border-emerald-500');
+      });
+      msgTextarea.addEventListener('dragleave', () => {
+        msgTextarea.classList.remove('ring-2', 'ring-emerald-500/40', 'border-emerald-500');
+      });
+      msgTextarea.addEventListener('drop', (e) => {
+        if (this.state.user?.role !== 'admin') return;
+        const file = e.dataTransfer?.files?.[0];
+        if (file && (file.type === 'text/plain' || /\.(txt|text|csv)$/i.test(file.name))) {
+          e.preventDefault();
+          msgTextarea.classList.remove('ring-2', 'ring-emerald-500/40', 'border-emerald-500');
+          this.readTextFileIntoComposer(file);
+        }
+      });
+    }
+
+    // Drag & Drop onto Media Box + click anywhere on dropbox card
+    const dropTarget = document.getElementById('media-drop-target');
+    if (dropTarget) {
+      dropTarget.addEventListener('click', (e) => {
+        if (mediaInput && e.target !== mediaInput) {
+          mediaInput.click();
+        }
+      });
+      dropTarget.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        dropTarget.classList.add('border-emerald-500', 'bg-emerald-50/40');
+      });
+      dropTarget.addEventListener('dragleave', () => {
+        dropTarget.classList.remove('border-emerald-500', 'bg-emerald-50/40');
+      });
+      dropTarget.addEventListener('drop', (e) => {
+        e.preventDefault();
+        dropTarget.classList.remove('border-emerald-500', 'bg-emerald-50/40');
+        const file = e.dataTransfer?.files?.[0];
+        if (file) {
+          this.applySelectedBroadcastFile(file);
+        }
+      });
+    }
+
+    // Paste Screenshot / Image directly into Step 1 Composer (Admin only)
+    const step1Card = document.getElementById('step1-composer-card');
+    if (step1Card) {
+      step1Card.addEventListener('paste', (e) => {
+        if (this.state.user?.role !== 'admin') return;
+        const items = e.clipboardData?.items;
+        if (!items) return;
+        for (const item of items) {
+          if (item.kind === 'file' && item.type.startsWith('image/')) {
+            const file = item.getAsFile();
+            if (file) {
+              this.applySelectedBroadcastFile(file);
+              this.showToast('Pasted image attached from clipboard!', 'success');
+              break;
+            }
+          }
+        }
+      });
+    }
+
+    // 2. Step 2 Group Search, Category Filter & Direct .txt Import
+    const groupSearch = document.getElementById('broadcast-group-search');
+    if (groupSearch) {
+      groupSearch.addEventListener('input', () => {
+        this.state.groupRenderLimit = 200;
+        this.filterBroadcastGroups();
+      });
+      groupSearch.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          this.filterBroadcastGroups();
+        }
+      });
+    }
+
+    const groupCatFilter = document.getElementById('broadcast-group-category-filter');
+    if (groupCatFilter) {
+      groupCatFilter.addEventListener('change', () => {
+        this.state.groupRenderLimit = 200;
+        this.filterBroadcastGroups();
+      });
+    }
+
+    const directGroupFile = document.getElementById('import-groups-direct-input');
+    if (directGroupFile) {
+      directGroupFile.addEventListener('change', (e) => this.importGroupsFileDirect(e));
+    }
+
+    // 3. Groups Directory Search & Filter
+    const dirSearch = document.getElementById('groups-dir-search');
+    if (dirSearch) {
+      dirSearch.addEventListener('input', () => {
+        this.state.dirRenderLimit = 200;
+        this.filterGroupsDirectory();
+      });
+    }
+
+    const dirCat = document.getElementById('groups-dir-category-filter');
+    if (dirCat) {
+      dirCat.addEventListener('change', () => {
+        this.state.dirRenderLimit = 200;
+        this.filterGroupsDirectory();
+      });
+    }
+
+    // 4. Simulation Mode Toggle & Template Modal Selectors
+    const simToggle = document.getElementById('simulation-mode-toggle');
+    if (simToggle) {
+      simToggle.addEventListener('change', (e) => this.toggleSimulationMode(e.target.checked));
+    }
+
+    const newTplType = document.getElementById('new-template-type');
+    if (newTplType) {
+      newTplType.addEventListener('change', () => this.onMessageTypeChange());
+    }
+
+    const editTplType = document.getElementById('edit-template-type');
+    if (editTplType) {
+      editTplType.addEventListener('change', () => this.onEditMessageTypeChange());
+    }
+
+    // 5. Modal Form Submissions
+    const bindSubmit = (id, handler) => {
+      const form = document.getElementById(id);
+      if (form) form.addEventListener('submit', (e) => handler.call(this, e));
+    };
+
+    bindSubmit('save-template-form', this.submitSaveAsTemplate);
+    bindSubmit('quick-paste-form', this.submitQuickPaste);
+    bindSubmit('add-group-form', this.submitAddGroup);
+    bindSubmit('edit-group-form', this.submitEditGroup);
+    bindSubmit('create-template-form', this.submitCreateTemplate);
+    bindSubmit('edit-template-form', this.submitEditTemplate);
+    bindSubmit('import-groups-form', this.submitImportGroups);
+    bindSubmit('create-user-form', this.submitCreateUser);
+  },
+
+  showToast(message, type = 'info') {
+    const container = document.getElementById('toast-container');
+    if (!container) return;
+
+    const toast = document.createElement('div');
+    const colors = {
+      success: 'bg-emerald-600 text-white shadow-emerald-500/30',
+      error: 'bg-rose-600 text-white shadow-rose-500/30',
+      warning: 'bg-amber-500 text-white shadow-amber-500/30',
+      info: 'bg-slate-800 text-white shadow-slate-900/30'
+    };
+
+    const icons = { success: '✓', error: '✕', warning: '⚠', info: 'ℹ' };
+
+    toast.className = `flex items-center gap-3 px-4 py-3 rounded-xl shadow-xl text-sm font-medium transition-all transform duration-300 translate-y-2 opacity-0 ${colors[type] || colors.info}`;
+    toast.innerHTML = `<span class="font-bold text-base">${icons[type] || 'ℹ'}</span><span>${escapeHtml(message)}</span>`;
+
+    container.appendChild(toast);
+    setTimeout(() => toast.classList.remove('translate-y-2', 'opacity-0'), 10);
+
+    setTimeout(() => {
+      toast.classList.add('opacity-0', '-translate-y-2');
+      setTimeout(() => toast.remove(), 300);
+    }, 4000);
+  },
+
+  // In-page confirmation modal (works in all browsers & embedded webviews)
+  openConfirmModal(title, body, onConfirm, confirmLabel = 'Confirm & Proceed') {
+    const modal = document.getElementById('confirm-action-modal');
+    const titleEl = document.getElementById('confirm-modal-title');
+    const bodyEl = document.getElementById('confirm-modal-body');
+    const btnEl = document.getElementById('confirm-modal-accept-btn');
+
+    if (!modal) return;
+    if (titleEl) titleEl.textContent = title;
+    if (bodyEl) bodyEl.textContent = body;
+    if (btnEl) btnEl.textContent = confirmLabel;
+    this.state.confirmCallback = onConfirm;
+    modal.classList.remove('hidden');
+  },
+
+  closeConfirmModal() {
+    const modal = document.getElementById('confirm-action-modal');
+    if (modal) modal.classList.add('hidden');
+    this.state.confirmCallback = null;
+  },
+
+  async acceptConfirmModal() {
+    const cb = this.state.confirmCallback;
+    this.closeConfirmModal();
+    if (typeof cb === 'function') {
+      await cb();
+    }
+  },
+
+  // -------------------------------------------------------------
+  // VIEW RENDERING
+  // -------------------------------------------------------------
+  renderLogin() {
+    if (window.SocketClient) SocketClient.disconnect();
+    const loginView = document.getElementById('login-view');
+    const appView = document.getElementById('app-view');
+    if (loginView) loginView.classList.remove('hidden');
+    if (appView) appView.classList.add('hidden');
+
+    const demoSection = document.getElementById('demo-login-section');
+    if (demoSection) {
+      fetch('/api/auth/public-config')
+        .then(r => r.json())
+        .then(cfg => {
+          if (cfg && cfg.demoLoginEnabled) demoSection.classList.remove('hidden');
+          else demoSection.classList.add('hidden');
+        })
+        .catch(() => demoSection.classList.add('hidden'));
+    }
+  },
+
+  applyRolePermissions() {
+    const isAdmin = this.state.user?.role === 'admin';
+    const titleEl = document.getElementById('broadcast-subject-title');
+    const textEl = document.getElementById('broadcast-message-text');
+    const readonlyBanner = document.getElementById('user-readonly-banner');
+
+    if (titleEl) {
+      titleEl.readOnly = !isAdmin;
+      titleEl.classList.toggle('bg-slate-50', !isAdmin);
+      titleEl.classList.toggle('text-slate-600', !isAdmin);
+    }
+    if (textEl) {
+      textEl.readOnly = !isAdmin;
+      textEl.classList.toggle('bg-slate-50', !isAdmin);
+      textEl.classList.toggle('text-slate-600', !isAdmin);
+    }
+    if (readonlyBanner) {
+      readonlyBanner.classList.toggle('hidden', isAdmin);
+    }
+  },
+
+  renderApp() {
+    const loginView = document.getElementById('login-view');
+    const appView = document.getElementById('app-view');
+    if (loginView) loginView.classList.add('hidden');
+    if (appView) appView.classList.remove('hidden');
+
+    if (window.SocketClient) SocketClient.init();
+
+    const name = this.state.user?.displayName || this.state.user?.username || 'User';
+    const role = (this.state.user?.role || 'user').toUpperCase();
+
+    const nameEl = document.getElementById('user-display-name');
+    const roleEl = document.getElementById('user-role-badge');
+    if (nameEl) nameEl.textContent = name;
+    if (roleEl) roleEl.textContent = role;
+
+    const adminNavItems = document.querySelectorAll('.admin-only');
+    adminNavItems.forEach(el => {
+      if (this.state.user?.role === 'admin') {
+        el.classList.remove('hidden');
+      } else {
+        el.classList.add('hidden');
+      }
+    });
+
+    this.applyRolePermissions();
+
+    API.getWhatsAppStatus().then(res => {
+      this.state.waStatus = res;
+      this.updateWaStatusBadge();
+    }).catch(() => {});
+
+    this.switchTab('broadcast');
+  },
+
+  switchTab(tabName) {
+    this.state.currentTab = tabName;
+
+    document.querySelectorAll('.nav-tab').forEach(btn => {
+      const isTarget = btn.getAttribute('data-tab') === tabName;
+      if (isTarget) {
+        btn.classList.add('bg-emerald-500/10', 'text-emerald-600', 'font-semibold');
+        btn.classList.remove('text-slate-600', 'hover:bg-slate-100');
+      } else {
+        btn.classList.remove('bg-emerald-500/10', 'text-emerald-600', 'font-semibold');
+        btn.classList.add('text-slate-600', 'hover:bg-slate-100');
+      }
+    });
+
+    document.querySelectorAll('.mobile-nav-tab').forEach(btn => {
+      const isTarget = btn.getAttribute('data-tab') === tabName;
+      if (isTarget) {
+        btn.classList.add('text-emerald-600');
+        btn.classList.remove('text-slate-400');
+      } else {
+        btn.classList.remove('text-emerald-600');
+        btn.classList.add('text-slate-400');
+      }
+    });
+
+    const drawer = document.getElementById('mobile-drawer');
+    if (drawer) drawer.classList.add('hidden');
+
+    document.querySelectorAll('.tab-panel').forEach(panel => panel.classList.add('hidden'));
+
+    const targetPanel = document.getElementById(`panel-${tabName}`);
+    if (targetPanel) {
+      targetPanel.classList.remove('hidden');
+    }
+
+    if (tabName === 'broadcast') this.loadBroadcastView();
+    if (tabName === 'templates') this.loadTemplatesView();
+    if (tabName === 'groups') this.loadGroupsView();
+    if (tabName === 'history') this.loadHistoryView();
+    if (tabName === 'backup') this.loadBackupView();
+    if (tabName === 'users') this.loadUsersView();
+  },
+
+  // -------------------------------------------------------------
+  // WHATSAPP STATUS, QR CODE & POLLING FALLBACK
+  // -------------------------------------------------------------
+  updateWaStatusBadge() {
+    const badge = document.getElementById('wa-status-pill');
+    const dot = document.getElementById('wa-status-dot');
+    const text = document.getElementById('wa-status-text');
+
+    if (!badge || !dot || !text) return;
+
+    if (this.state.waStatus.simulationMode) {
+      badge.className = 'flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200 cursor-pointer';
+      dot.className = 'w-2.5 h-2.5 rounded-full bg-blue-500';
+      text.textContent = 'Simulation Mode';
+    } else if (this.state.waStatus.status === 'connected') {
+      badge.className = 'flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 cursor-pointer';
+      dot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-500 pulse-green';
+      text.textContent = `Online: +${this.state.waStatus.connectedUser || 'Linked'}`;
+    } else if (this.state.waStatus.status === 'qr_ready') {
+      badge.className = 'flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-300 cursor-pointer';
+      dot.className = 'w-2.5 h-2.5 rounded-full bg-amber-500 pulse-amber';
+      text.textContent = 'QR Ready (Click to scan)';
+    } else if (this.state.waStatus.status === 'connecting') {
+      badge.className = 'flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200 cursor-pointer';
+      dot.className = 'w-2.5 h-2.5 rounded-full bg-amber-500 pulse-amber';
+      text.textContent = 'Connecting...';
+    } else {
+      badge.className = 'flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-600 border border-slate-200 cursor-pointer';
+      dot.className = 'w-2.5 h-2.5 rounded-full bg-slate-400';
+      text.textContent = 'Offline (Click to link)';
+    }
+  },
+
+  async openWaModal() {
+    const modal = document.getElementById('wa-modal');
+    if (!modal) return;
+    modal.classList.remove('hidden');
+
+    const errorEl = document.getElementById('wa-qr-error');
+    if (errorEl) errorEl.classList.add('hidden');
+
+    try {
+      const latest = await API.getWhatsAppStatus();
+      this.state.waStatus = latest;
+      this.updateWaStatusBadge();
+    } catch (_) {}
+
+    const simToggle = document.getElementById('simulation-mode-toggle');
+    if (simToggle) simToggle.checked = Boolean(this.state.waStatus.simulationMode);
+
+    this.updateQrModal();
+    this.startWaStatusPolling();
+
+    if (this.state.user?.role === 'admin' && this.state.waStatus.status !== 'connected' && !this.state.waStatus.qrCode) {
+      await this.triggerWaConnect(false);
+    }
+  },
+
+  closeWaModal() {
+    const modal = document.getElementById('wa-modal');
+    if (modal) modal.classList.add('hidden');
+    this.stopWaStatusPolling();
+  },
+
+  startWaStatusPolling() {
+    this.stopWaStatusPolling();
+    this.state.waPollTimer = setInterval(async () => {
+      const modal = document.getElementById('wa-modal');
+      if (!modal || modal.classList.contains('hidden')) {
+        this.stopWaStatusPolling();
+        return;
+      }
+      try {
+        const res = await API.getWhatsAppStatus();
+        const prevStatus = this.state.waStatus.status;
+        const changed = res.status !== this.state.waStatus.status || res.qrCode !== this.state.waStatus.qrCode;
+        this.state.waStatus = res;
+        if (changed) {
+          this.updateWaStatusBadge();
+          this.updateQrModal();
+        }
+        if (prevStatus !== 'connected' && res.status === 'connected') {
+          this.refreshGroupsData();
+        }
+      } catch (_) {}
+    }, 1500);
+  },
+
+  stopWaStatusPolling() {
+    if (this.state.waPollTimer) {
+      clearInterval(this.state.waPollTimer);
+      this.state.waPollTimer = null;
+    }
+  },
+
+  updateQrModal() {
+    const isAdmin = this.state.user?.role === 'admin';
+    const isConnected = this.state.waStatus.status === 'connected';
+    const banner = document.getElementById('wa-connected-banner');
+    const qrContainer = document.getElementById('wa-qr-container');
+    const readonlyNote = document.getElementById('wa-user-readonly-note');
+    const phoneSpan = document.getElementById('wa-connected-phone');
+    const qrImg = document.getElementById('wa-qr-image');
+    const loadingEl = document.getElementById('wa-qr-loading');
+    const loadingTextEl = document.getElementById('wa-qr-loading-text');
+    const errorEl = document.getElementById('wa-qr-error');
+
+    if (isConnected) {
+      if (banner) banner.classList.remove('hidden');
+      if (qrContainer) qrContainer.classList.add('hidden');
+      if (readonlyNote) readonlyNote.classList.add('hidden');
+      if (phoneSpan) phoneSpan.textContent = `+${this.state.waStatus.connectedUser || 'Linked Phone'}`;
+      return;
+    }
+
+    if (banner) banner.classList.add('hidden');
+    if (!isAdmin) {
+      if (qrContainer) qrContainer.classList.add('hidden');
+      if (readonlyNote) readonlyNote.classList.remove('hidden');
+      return;
+    }
+
+    if (readonlyNote) readonlyNote.classList.add('hidden');
+    if (qrContainer) qrContainer.classList.remove('hidden');
+
+    if (this.state.waStatus.qrCode && qrImg) {
+      qrImg.src = this.state.waStatus.qrCode;
+      qrImg.classList.remove('hidden');
+      if (loadingEl) loadingEl.classList.add('hidden');
+      if (errorEl) errorEl.classList.add('hidden');
+    } else if (qrImg) {
+      qrImg.classList.add('hidden');
+      qrImg.removeAttribute('src');
+      if (loadingEl) loadingEl.classList.remove('hidden');
+      if (loadingTextEl) {
+        loadingTextEl.textContent =
+          this.state.waStatus.status === 'connecting'
+            ? 'Connecting to WhatsApp servers...'
+            : 'Requesting QR code...';
+      }
+    }
+  },
+
+  async triggerWaConnect(force = false) {
+    if (this.state.isConnectingWa && !force) return;
+    this.state.isConnectingWa = true;
+
+    const refreshBtn = document.getElementById('wa-refresh-qr-btn');
+    const errorEl = document.getElementById('wa-qr-error');
+    const loadingEl = document.getElementById('wa-qr-loading');
+    const qrImg = document.getElementById('wa-qr-image');
+
+    if (errorEl) errorEl.classList.add('hidden');
+    if (force && qrImg) {
+      qrImg.classList.add('hidden');
+      qrImg.removeAttribute('src');
+      if (loadingEl) loadingEl.classList.remove('hidden');
+    }
+    if (refreshBtn) {
+      refreshBtn.disabled = true;
+      refreshBtn.textContent = 'Generating QR Code...';
+    }
+
+    try {
+      const res = await API.connectWhatsApp(force);
+      this.state.waStatus = {
+        ...this.state.waStatus,
+        status: res.status || this.state.waStatus.status,
+        qrCode: res.qrCode !== undefined ? res.qrCode : this.state.waStatus.qrCode,
+        connectedUser: res.connectedUser !== undefined ? res.connectedUser : this.state.waStatus.connectedUser,
+        simulationMode: res.simulationMode !== undefined ? res.simulationMode : this.state.waStatus.simulationMode
+      };
+      this.updateWaStatusBadge();
+      this.updateQrModal();
+      if (res.qrCode) {
+        this.showToast('QR code ready — scan with WhatsApp Linked Devices.', 'success');
+      }
+    } catch (err) {
+      if (errorEl) {
+        errorEl.textContent = err.message || 'Could not generate QR code.';
+        errorEl.classList.remove('hidden');
+      }
+      this.showToast('Connect error: ' + err.message, 'error');
+    } finally {
+      this.state.isConnectingWa = false;
+      if (refreshBtn) {
+        refreshBtn.disabled = false;
+        refreshBtn.textContent = 'Refresh QR Code';
+      }
+    }
+  },
+
+  async triggerWaDisconnect() {
+    try {
+      await API.disconnectWhatsApp();
+      this.state.waStatus.status = 'disconnected';
+      this.state.waStatus.qrCode = null;
+      this.state.waStatus.connectedUser = null;
+      this.showToast('WhatsApp session cleared.', 'info');
+      this.updateWaStatusBadge();
+      this.updateQrModal();
+    } catch (err) {
+      this.showToast('Disconnect error: ' + err.message, 'error');
+    }
+  },
+
+  async toggleSimulationMode(enabled) {
+    try {
+      const res = await API.toggleSimulationMode(enabled);
+      this.state.waStatus.simulationMode = res.simulationMode;
+      this.updateWaStatusBadge();
+      this.showToast(`Simulation mode ${enabled ? 'ENABLED' : 'DISABLED'}.`, 'success');
+    } catch (err) {
+      this.showToast(err.message, 'error');
+    }
+  },
+
+  // -------------------------------------------------------------
+  // BROADCAST DISPATCHER
+  // -------------------------------------------------------------
+  async refreshGroupsData() {
+    try {
+      const groupsRes = await API.getGroups({ all: 'true' });
+      this.state.groups = groupsRes.groups || [];
+      this.state.groupCategories = groupsRes.categories || [];
+      this.populateCategoryFilters();
+      this.filterBroadcastGroups();
+      if (this.state.currentTab === 'groups') {
+        this.filterGroupsDirectory();
+      }
+    } catch (_) {}
+  },
+
+  populateCategoryFilters() {
+    const categories = Array.from(new Set([
+      ...this.state.groupCategories,
+      ...this.state.groups.map(g => g.category).filter(Boolean)
+    ])).sort();
+
+    [
+      document.getElementById('broadcast-group-category-filter'),
+      document.getElementById('groups-dir-category-filter')
+    ].forEach(selectEl => {
+      if (!selectEl) return;
+      const prevVal = selectEl.value || 'All';
+      selectEl.innerHTML = `<option value="All">All Categories (${this.state.groups.length})</option>` +
+        categories.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+      selectEl.value = categories.includes(prevVal) ? prevVal : 'All';
+    });
+  },
+
+  async loadBroadcastView() {
+    try {
+      const templatesRes = await API.getTemplates();
+      this.state.templates = templatesRes.templates || [];
+      this.renderTemplateSelector();
+
+      const groupsRes = await API.getGroups({ all: 'true' });
+      this.state.groups = groupsRes.groups || [];
+      this.state.groupCategories = groupsRes.categories || [];
+      this.populateCategoryFilters();
+      this.filterBroadcastGroups();
+
+      const activeRes = await API.getActiveJobs();
+      if (activeRes.activeJobs && activeRes.activeJobs.length > 0) {
+        this.showActiveBroadcastCard(activeRes.activeJobs[0]);
+      }
+
+      this.updateBroadcastLivePreview();
+      this.updateGroupSelectionBadges();
+      this.applyRolePermissions();
+
+      if (this.state.user?.role !== 'admin' && !this.state.selectedTemplateId && this.state.templates.length > 0) {
+        const select = document.getElementById('broadcast-template-select');
+        if (select) select.value = String(this.state.templates[0].id);
+        this.onTemplateDropdownChange(this.state.templates[0].id);
+      }
+    } catch (err) {
+      this.showToast('Failed to load broadcast view: ' + err.message, 'error');
+    }
+  },
+
+  renderTemplateSelector() {
+    const select = document.getElementById('broadcast-template-select');
+    if (!select) return;
+
+    select.innerHTML = `<option value="">⚡ Load a Saved Template...</option>` +
+      this.state.templates.map(t => {
+        const badge = t.message_type === 'image' ? '🖼️ Image'
+          : (t.message_type === 'document' ? '📄 Doc'
+          : (t.message_type === 'video' ? '🎥 Video'
+          : (t.message_type === 'audio' ? '🎵 Audio' : '📝 Text')));
+        return `<option value="${t.id}">${badge} — ${escapeHtml(t.title)}</option>`;
+      }).join('');
+  },
+
+  onTemplateDropdownChange(templateId) {
+    if (!templateId) return;
+    const template = this.state.templates.find(t => t.id === parseInt(templateId, 10));
+    if (!template) return;
+
+    this.state.selectedTemplateId = template.id;
+
+    const titleInput = document.getElementById('broadcast-subject-title');
+    if (titleInput) titleInput.value = template.title || '';
+
+    const textarea = document.getElementById('broadcast-message-text');
+    if (textarea) textarea.value = template.content_text || '';
+
+    if (template.file_name) {
+      this.state.currentAttachedFile = {
+        name: template.file_name,
+        size: template.file_size || 0,
+        mime: template.file_mime || '',
+        url: template.file_url || null,
+        fileObj: null
+      };
+      this.setBroadcastMessageType(template.message_type || 'image');
+      this.showAttachmentInfo(template.file_name, template.file_size || 0, template.file_url || null, template.file_mime || '');
+    } else {
+      this.removeBroadcastFile();
+      this.setBroadcastMessageType(template.message_type || 'text');
+    }
+
+    this.updateBroadcastLivePreview();
+    const isAdmin = this.state.user?.role === 'admin';
+    this.showToast(
+      isAdmin
+        ? `Loaded "${template.title}". You can edit the text or change the image before sending.`
+        : `Loaded "${template.title}" (Read-only approved template).`,
+      'info'
+    );
+  },
+
+  setBroadcastMessageType(type) {
+    this.state.broadcastMessageType = type;
+
+    ['text', 'image', 'document', 'video', 'audio'].forEach(t => {
+      const btn = document.getElementById(`btn-type-${t}`);
+      if (!btn) return;
+      if (t === type) {
+        btn.className = 'px-2.5 py-1 rounded-lg text-xs font-bold transition bg-emerald-600 text-white cursor-pointer';
+      } else {
+        btn.className = 'px-2.5 py-1 rounded-lg text-xs font-bold transition bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 cursor-pointer';
+      }
+    });
+
+    const fileInput = document.getElementById('broadcast-media-file-input');
+    if (fileInput) {
+      if (type === 'image') fileInput.accept = 'image/*,.jpg,.jpeg,.png,.webp,.gif';
+      else if (type === 'document') fileInput.accept = '.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv';
+      else if (type === 'video') fileInput.accept = 'video/*,.mp4,.webm,.mov,.mkv';
+      else if (type === 'audio') fileInput.accept = 'audio/*,.mp3,.ogg,.wav,.m4a,.aac';
+      else fileInput.accept = 'image/*,.jpg,.jpeg,.png,.webp,.gif,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.mp4,.webm,.mov,.mp3,.ogg,.wav,.m4a';
+    }
+
+    const pill = document.getElementById('attached-status-pill');
+    if (pill) {
+      if (type === 'text' && !this.state.currentAttachedFile) {
+        pill.textContent = 'Text Only (No File)';
+        pill.className = 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-200 text-slate-600 uppercase';
+      } else if (this.state.currentAttachedFile) {
+        pill.textContent = `Attached: ${this.state.currentAttachedFile.name}`;
+        pill.className = 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 uppercase';
+      } else {
+        pill.textContent = `Select ${type.toUpperCase()} File Below`;
+        pill.className = 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 uppercase';
+      }
+    }
+
+    this.updateBroadcastLivePreview();
+  },
+
+  onBroadcastFileSelected(event) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    this.applySelectedBroadcastFile(file);
+  },
+
+  applySelectedBroadcastFile(file) {
+    const mime = file.type || '';
+    const lowerName = (file.name || '').toLowerCase();
+
+    if (mime.startsWith('image/') || /\.(jpg|jpeg|png|webp|gif)$/.test(lowerName)) {
+      this.setBroadcastMessageType('image');
+    } else if (mime.startsWith('video/') || /\.(mp4|webm|mov|mkv)$/.test(lowerName)) {
+      this.setBroadcastMessageType('video');
+    } else if (mime.startsWith('audio/') || /\.(mp3|ogg|wav|m4a|aac)$/.test(lowerName)) {
+      this.setBroadcastMessageType('audio');
+    } else {
+      this.setBroadcastMessageType('document');
+    }
+
+    const objectUrl = URL.createObjectURL(file);
+    this.state.currentAttachedFile = {
+      name: file.name,
+      size: file.size,
+      mime: mime,
+      url: objectUrl,
+      fileObj: file
+    };
+
+    this.showAttachmentInfo(file.name, file.size, objectUrl, mime);
+    this.updateBroadcastLivePreview();
+    this.showToast(`Selected file: ${file.name}`, 'success');
+  },
+
+  showAttachmentInfo(name, size, previewUrl = null, mime = '') {
+    const previewBox = document.getElementById('media-attachment-preview-box');
+    const thumbContainer = document.getElementById('attachment-thumb-container');
+    const fnEl = document.getElementById('attachment-filename');
+    const fsEl = document.getElementById('attachment-filesize');
+    const pill = document.getElementById('attached-status-pill');
+
+    if (!previewBox) return;
+
+    previewBox.classList.remove('hidden');
+    if (fnEl) fnEl.textContent = name;
+    if (fsEl) fsEl.textContent = `${(size / 1024).toFixed(1)} KB`;
+
+    if (pill) {
+      pill.textContent = `Attached: ${name}`;
+      pill.className = 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 uppercase';
+    }
+
+    const isImg = (mime && mime.startsWith('image/')) || /\.(jpg|jpeg|png|webp|gif)$/i.test(name);
+    const isVid = (mime && mime.startsWith('video/')) || /\.(mp4|webm|mov|mkv)$/i.test(name);
+    const isAud = (mime && mime.startsWith('audio/')) || /\.(mp3|wav|ogg|m4a|aac)$/i.test(name);
+
+    if (thumbContainer) {
+      if (previewUrl && isImg) {
+        thumbContainer.innerHTML = `<img src="${previewUrl}" alt="Thumbnail" class="w-full h-full object-cover">`;
+      } else if (isImg) {
+        thumbContainer.innerHTML = `<span class="text-2xl">🖼️</span>`;
+      } else if (isVid) {
+        thumbContainer.innerHTML = `<span class="text-2xl">🎥</span>`;
+      } else if (isAud) {
+        thumbContainer.innerHTML = `<span class="text-2xl">🎵</span>`;
+      } else {
+        thumbContainer.innerHTML = `<span class="text-2xl">📄</span>`;
+      }
+    }
+
+    const bubbleImgContainer = document.getElementById('bubble-image-preview-container');
+    const bubbleImg = document.getElementById('bubble-image-preview');
+    if (bubbleImgContainer && bubbleImg) {
+      if (previewUrl && isImg) {
+        bubbleImgContainer.classList.remove('hidden');
+        bubbleImg.src = previewUrl;
+      } else {
+        bubbleImgContainer.classList.add('hidden');
+        bubbleImg.removeAttribute('src');
+      }
+    }
+  },
+
+  removeBroadcastFile() {
+    this.state.currentAttachedFile = null;
+    const fileInput = document.getElementById('broadcast-media-file-input');
+    if (fileInput) fileInput.value = '';
+
+    const previewBox = document.getElementById('media-attachment-preview-box');
+    if (previewBox) previewBox.classList.add('hidden');
+
+    const bubbleImgContainer = document.getElementById('bubble-image-preview-container');
+    const bubbleImg = document.getElementById('bubble-image-preview');
+    if (bubbleImgContainer) bubbleImgContainer.classList.add('hidden');
+    if (bubbleImg) bubbleImg.removeAttribute('src');
+
+    this.setBroadcastMessageType('text');
+    this.updateBroadcastLivePreview();
+  },
+
+  loadTextFile(event) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    this.readTextFileIntoComposer(file);
+    event.target.value = '';
+  },
+
+  readTextFileIntoComposer(file) {
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      const text = e.target.result || '';
+      const textarea = document.getElementById('broadcast-message-text');
+      const titleInput = document.getElementById('broadcast-subject-title');
+
+      if (textarea) {
+        textarea.value = text;
+        textarea.focus();
+      }
+      if (titleInput && !titleInput.value.trim()) {
+        titleInput.value = file.name.replace(/\.[^/.]+$/, '');
+      }
+
+      this.updateBroadcastLivePreview();
+      this.showToast(`Loaded ${text.length} characters from ${file.name}.`, 'success');
+    };
+    reader.onerror = () => {
+      this.showToast(`Could not read ${file.name}.`, 'error');
+    };
+    reader.readAsText(file);
+  },
+
+  openSaveTemplateModal() {
+    const contentText = document.getElementById('broadcast-message-text')?.value.trim() || '';
+    const messageType = this.state.broadcastMessageType || 'text';
+
+    if (messageType === 'text' && !contentText) {
+      this.showToast('Please enter message text or attach a file before saving as a template.', 'warning');
+      return;
+    }
+
+    const currentTitle = document.getElementById('broadcast-subject-title')?.value.trim() || 'Official Message Template';
+    const nameInput = document.getElementById('save-template-name-input');
+    const summaryEl = document.getElementById('save-template-summary');
+
+    if (nameInput) nameInput.value = currentTitle;
+    if (summaryEl) {
+      const filePart = this.state.currentAttachedFile
+        ? ` • File: ${escapeHtml(this.state.currentAttachedFile.name)}`
+        : '';
+      summaryEl.textContent = `Type: ${messageType.toUpperCase()}${filePart} • ${contentText.length} characters`;
+    }
+
+    const modal = document.getElementById('save-template-modal');
+    if (modal) modal.classList.remove('hidden');
+    if (nameInput) nameInput.focus();
+  },
+
+  closeSaveTemplateModal() {
+    const modal = document.getElementById('save-template-modal');
+    if (modal) modal.classList.add('hidden');
+  },
+
+  async submitSaveAsTemplate(event) {
+    event.preventDefault();
+    const title = document.getElementById('save-template-name-input')?.value.trim();
+    if (!title) return;
+
+    const contentText = document.getElementById('broadcast-message-text')?.value.trim() || '';
+    const fileInput = document.getElementById('broadcast-media-file-input');
+    const fileObj = this.state.currentAttachedFile?.fileObj || fileInput?.files?.[0] || null;
+    const messageType = this.state.broadcastMessageType || 'text';
+    const hasTemplateAttachment = Boolean(this.state.currentAttachedFile && this.state.selectedTemplateId);
+
+    if (['image', 'document', 'video', 'audio'].includes(messageType) && !fileObj && !hasTemplateAttachment) {
+      this.showToast(`Please attach a ${messageType} file first to save as a ${messageType} template.`, 'warning');
+      return;
+    }
+
+    const formData = new FormData();
+    formData.append('title', title);
+    formData.append('messageType', messageType);
+    formData.append('contentText', contentText);
+
+    if (fileObj) {
+      formData.append('mediaFile', fileObj);
+    } else if (this.state.selectedTemplateId) {
+      formData.append('existingTemplateId', this.state.selectedTemplateId);
+    }
+
+    try {
+      this.showToast('Saving template...', 'info');
+      const res = await API.createTemplate(formData);
+      this.closeSaveTemplateModal();
+      this.showToast(`Template "${title}" saved!`, 'success');
+
+      const tplRes = await API.getTemplates();
+      this.state.templates = tplRes.templates || [];
+      this.renderTemplateSelector();
+      if (res.templateId) {
+        this.state.selectedTemplateId = res.templateId;
+        const sel = document.getElementById('broadcast-template-select');
+        if (sel) sel.value = String(res.templateId);
+      }
+      if (this.state.currentTab === 'templates') {
+        this.renderTemplatesList();
+      }
+    } catch (err) {
+      this.showToast(err.message, 'error');
+    }
+  },
+
+  clearBroadcastComposer() {
+    const textarea = document.getElementById('broadcast-message-text');
+    const titleInput = document.getElementById('broadcast-subject-title');
+    const templateSelect = document.getElementById('broadcast-template-select');
+
+    if (textarea) textarea.value = '';
+    if (titleInput) titleInput.value = '';
+    if (templateSelect) templateSelect.value = '';
+    this.state.selectedTemplateId = null;
+
+    this.removeBroadcastFile();
+    this.updateBroadcastLivePreview();
+    this.showToast('Composer cleared.', 'info');
+  },
+
+  insertFormatTag(prefix, suffix) {
+    const textarea = document.getElementById('broadcast-message-text');
+    if (!textarea) return;
+
+    const start = textarea.selectionStart ?? textarea.value.length;
+    const end = textarea.selectionEnd ?? textarea.value.length;
+    const text = textarea.value;
+    const selected = text.substring(start, end) || 'text';
+
+    textarea.value = text.substring(0, start) + prefix + selected + suffix + text.substring(end);
+    textarea.focus();
+    textarea.selectionStart = start + prefix.length;
+    textarea.selectionEnd = start + prefix.length + selected.length;
+    this.updateBroadcastLivePreview();
+  },
+
+  insertTextIntoElement(elementId, insertStr) {
+    const textarea = document.getElementById(elementId);
+    if (!textarea) return;
+
+    const start = textarea.selectionStart ?? textarea.value.length;
+    const end = textarea.selectionEnd ?? textarea.value.length;
+    const text = textarea.value;
+
+    textarea.value = text.substring(0, start) + insertStr + text.substring(end);
+    textarea.focus();
+    textarea.selectionStart = textarea.selectionEnd = start + insertStr.length;
+    if (elementId === 'broadcast-message-text') {
+      this.updateBroadcastLivePreview();
+    }
+  },
+
+  updateBroadcastLivePreview() {
+    const bubbleText = document.getElementById('bubble-text-preview');
+    const bubbleTime = document.getElementById('bubble-timestamp');
+    if (!bubbleText) return;
+
+    const rawText = document.getElementById('broadcast-message-text')?.value || '';
+    const now = new Date();
+    const formattedDate = now.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
+    const formattedTime = now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+
+    if (bubbleTime) bubbleTime.textContent = `${formattedTime} ✓✓`;
+
+    if (!rawText.trim()) {
+      if (this.state.currentAttachedFile) {
+        bubbleText.innerHTML = `<span class="text-xs text-slate-600 font-mono">📎 Attachment: <strong>${escapeHtml(this.state.currentAttachedFile.name)}</strong></span>`;
+      } else {
+        bubbleText.innerHTML = '<span class="text-slate-400 italic">Type a message above or attach an image to preview real-time WhatsApp output...</span>';
+      }
+      return;
+    }
+
+    let formatted = escapeHtml(rawText)
+      .replace(/\{group_name\}/gi, '<span class="bg-emerald-200 text-emerald-900 px-1 rounded font-bold">Sample VIP WhatsApp Group</span>')
+      .replace(/\{group\}/gi, '<span class="bg-emerald-200 text-emerald-900 px-1 rounded font-bold">Sample VIP WhatsApp Group</span>')
+      .replace(/\{date\}/gi, `<span class="bg-purple-100 text-purple-900 px-1 rounded font-mono">${escapeHtml(formattedDate)}</span>`)
+      .replace(/\{time\}/gi, `<span class="bg-purple-100 text-purple-900 px-1 rounded font-mono">${escapeHtml(formattedTime)}</span>`)
+      .replace(/\*(.*?)\*/g, '<strong>$1</strong>')
+      .replace(/_(.*?)_/g, '<em>$1</em>')
+      .replace(/~(.*?)~/g, '<del>$1</del>')
+      .replace(/```(.*?)```/g, '<code class="bg-slate-100 px-1 rounded font-mono text-xs">$1</code>');
+
+    bubbleText.innerHTML = formatted;
+  },
+
+  // -------------------------------------------------------------
+  // GROUP SEARCH & FILTERING (Supports 1000+ groups)
+  // -------------------------------------------------------------
+  matchesGroupSearch(group, rawQuery) {
+    if (!rawQuery) return true;
+    const q = rawQuery.trim().toLowerCase();
+    if (!q) return true;
+
+    const hayName = (group.group_name || '').toLowerCase();
+    const hayJid = (group.group_jid || '').toLowerCase();
+    const hayCat = (group.category || '').toLowerCase();
+
+    // Comma or semicolon separated list -> OR matching across entries
+    if (q.includes(',') || q.includes(';')) {
+      const clauses = q.split(/[,;]+/).map(s => s.trim()).filter(Boolean);
+      return clauses.some(c => hayName.includes(c) || hayJid.includes(c) || hayCat.includes(c));
+    }
+
+    // Space-separated tokens -> every token must match somewhere
+    const tokens = q.split(/\s+/).filter(Boolean);
+    return tokens.every(tok => hayName.includes(tok) || hayJid.includes(tok) || hayCat.includes(tok));
+  },
+
+  getFilteredBroadcastGroups() {
+    const search = document.getElementById('broadcast-group-search')?.value || '';
+    const cat = document.getElementById('broadcast-group-category-filter')?.value || 'All';
+
+    return this.state.groups.filter(g => {
+      if (this.state.showSelectedOnly && !this.state.selectedGroupIds.has(g.id)) return false;
+      if (cat && cat !== 'All' && g.category !== cat) return false;
+      return this.matchesGroupSearch(g, search);
+    });
+  },
+
+  renderBroadcastGroups() {
+    const listEl = document.getElementById('broadcast-groups-list');
+    const summaryEl = document.getElementById('groups-filter-summary');
+    const clearSearchBtn = document.getElementById('btn-clear-group-search');
+    const searchVal = document.getElementById('broadcast-group-search')?.value || '';
+
+    if (clearSearchBtn) {
+      clearSearchBtn.classList.toggle('hidden', searchVal.trim().length === 0);
+    }
+
+    const filtered = this.getFilteredBroadcastGroups();
+    this.updateGroupSelectionBadges(filtered.length);
+
+    if (summaryEl) {
+      summaryEl.textContent = `Showing ${filtered.length} of ${this.state.groups.length} groups • ${this.state.selectedGroupIds.size} selected`;
+    }
+
+    if (!listEl) return;
+
+    if (filtered.length === 0) {
+      listEl.innerHTML = `
+        <div class="py-10 text-center text-slate-400 text-xs space-y-2">
+          <div class="text-2xl">🔍</div>
+          <div>No groups match "${escapeHtml(searchVal || 'your filter')}".</div>
+          <div>Try a different search keyword, click "Paste Group Text", or click "Sync Live".</div>
+        </div>
+      `;
+      return;
+    }
+
+    const limit = this.state.groupRenderLimit || 200;
+    const visibleSlice = filtered.slice(0, limit);
+    const hasMore = filtered.length > visibleSlice.length;
+
+    listEl.innerHTML = visibleSlice.map(g => {
+      const isChecked = this.state.selectedGroupIds.has(g.id);
+      return `
+        <label data-group-row="${g.id}" class="flex items-center gap-3 p-3 rounded-xl border transition cursor-pointer ${
+          isChecked ? 'bg-emerald-50/60 border-emerald-300' : 'bg-white border-slate-200 hover:bg-slate-50'
+        }">
+          <input type="checkbox" data-group-id="${g.id}" ${isChecked ? 'checked' : ''}
+                 class="w-4 h-4 text-emerald-600 rounded border-slate-300 focus:ring-emerald-500 cursor-pointer shrink-0">
+          <div class="flex-1 min-w-0">
+            <div class="font-semibold text-slate-800 text-sm truncate">${escapeHtml(g.group_name)}</div>
+            <div class="text-[11px] text-slate-400 truncate font-mono">${escapeHtml(g.group_jid || 'Auto-resolve JID')}</div>
+          </div>
+          <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-600 shrink-0">
+            ${escapeHtml(g.category || 'General')}
+          </span>
+        </label>
+      `;
+    }).join('') + (hasMore ? `
+      <div class="pt-2 pb-1 text-center">
+        <button type="button" data-action="show-all-filtered-groups"
+                class="px-4 py-2 bg-white hover:bg-slate-100 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 cursor-pointer">
+          Show all ${filtered.length} matching groups (showing first ${visibleSlice.length})
+        </button>
+      </div>
+    ` : '');
+  },
+
+  updateGroupSelectionBadges(filteredCount = null) {
+    const countBadge = document.getElementById('selected-groups-count-badge');
+    const summaryEl = document.getElementById('groups-filter-summary');
+    const matchBtn = document.getElementById('btn-select-matching-groups');
+    const selOnlyBtn = document.getElementById('btn-toggle-selected-only');
+    const totalFiltered = filteredCount !== null ? filteredCount : this.getFilteredBroadcastGroups().length;
+
+    if (countBadge) {
+      countBadge.textContent = `${this.state.selectedGroupIds.size} / ${this.state.groups.length} Selected`;
+    }
+    if (summaryEl) {
+      summaryEl.textContent = `Showing ${totalFiltered} of ${this.state.groups.length} groups • ${this.state.selectedGroupIds.size} selected`;
+    }
+    if (matchBtn) {
+      matchBtn.textContent = `✓ Select Matching (${totalFiltered})`;
+    }
+    if (selOnlyBtn) {
+      selOnlyBtn.textContent = `☑️ Selected Only (${this.state.selectedGroupIds.size})`;
+      selOnlyBtn.className = this.state.showSelectedOnly
+        ? 'px-2.5 py-1 bg-purple-600 text-white rounded-lg text-xs font-bold transition cursor-pointer'
+        : 'px-2.5 py-1 bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 rounded-lg text-xs font-semibold transition cursor-pointer';
+    }
+
+    this.updateLaunchButtonText();
+  },
+
+  toggleGroupSelection(id, checkboxEl = null) {
+    let checked;
+    if (checkboxEl) {
+      checked = checkboxEl.checked;
+      if (checked) this.state.selectedGroupIds.add(id);
+      else this.state.selectedGroupIds.delete(id);
+
+      const row = checkboxEl.closest('[data-group-row]');
+      if (row) {
+        row.classList.toggle('bg-emerald-50/60', checked);
+        row.classList.toggle('border-emerald-300', checked);
+        row.classList.toggle('bg-white', !checked);
+        row.classList.toggle('border-slate-200', !checked);
+      }
+      if (this.state.showSelectedOnly && !checked) {
+        this.renderBroadcastGroups();
+        return;
+      }
+      this.updateGroupSelectionBadges();
+    } else {
+      if (this.state.selectedGroupIds.has(id)) this.state.selectedGroupIds.delete(id);
+      else this.state.selectedGroupIds.add(id);
+      this.renderBroadcastGroups();
+    }
+  },
+
+  clearGroupSearch() {
+    const searchInput = document.getElementById('broadcast-group-search');
+    if (searchInput) searchInput.value = '';
+    this.state.groupRenderLimit = 200;
+    this.filterBroadcastGroups();
+    if (searchInput) searchInput.focus();
+  },
+
+  selectMatchingGroups() {
+    const filtered = this.getFilteredBroadcastGroups();
+    filtered.forEach(g => this.state.selectedGroupIds.add(g.id));
+    this.renderBroadcastGroups();
+    this.showToast(`Selected ${filtered.length} matching groups.`, 'info');
+  },
+
+  deselectMatchingGroups() {
+    const filtered = this.getFilteredBroadcastGroups();
+    filtered.forEach(g => this.state.selectedGroupIds.delete(g.id));
+    this.renderBroadcastGroups();
+    this.showToast(`Deselected ${filtered.length} groups.`, 'info');
+  },
+
+  toggleSelectedOnlyFilter() {
+    this.state.showSelectedOnly = !this.state.showSelectedOnly;
+    this.state.groupRenderLimit = 200;
+    this.renderBroadcastGroups();
+  },
+
+  selectAllGroups() {
+    this.state.groups.forEach(g => this.state.selectedGroupIds.add(g.id));
+    this.renderBroadcastGroups();
+    this.showToast(`Selected all ${this.state.groups.length} groups.`, 'info');
+  },
+
+  deselectAllGroups() {
+    this.state.selectedGroupIds.clear();
+    this.state.showSelectedOnly = false;
+    this.renderBroadcastGroups();
+  },
+
+  filterBroadcastGroups() {
+    this.renderBroadcastGroups();
+  },
+
+  updateLaunchButtonText() {
+    const btnText = document.getElementById('launch-broadcast-btn-text');
+    if (btnText) {
+      btnText.textContent = `Launch WhatsApp Broadcast (${this.state.selectedGroupIds.size} Groups Selected)`;
+    }
+  },
+
+  async launchBroadcast() {
+    const isAdmin = this.state.user?.role === 'admin';
+    const selectedIds = Array.from(this.state.selectedGroupIds);
+    if (selectedIds.length === 0) {
+      this.showToast('Please select at least one WhatsApp group in Step 2.', 'warning');
+      return;
+    }
+
+    if (!isAdmin && !this.state.selectedTemplateId) {
+      this.showToast('Please select an administrator-approved template in Step 1 first.', 'warning');
+      return;
+    }
+
+    const title = document.getElementById('broadcast-subject-title')?.value.trim() || `Broadcast - ${new Date().toLocaleDateString()}`;
+    const contentText = document.getElementById('broadcast-message-text')?.value.trim() || '';
+    const messageType = this.state.broadcastMessageType || 'text';
+    const fileInput = document.getElementById('broadcast-media-file-input');
+    const attachedFileObj = this.state.currentAttachedFile?.fileObj || fileInput?.files?.[0] || null;
+    const hasTemplateAttachment = Boolean(this.state.currentAttachedFile && this.state.selectedTemplateId);
+
+    if (isAdmin && messageType === 'text' && !contentText) {
+      this.showToast('Please type your message text or load a .txt file before launching.', 'warning');
+      return;
+    }
+
+    if (isAdmin && ['image', 'document', 'video', 'audio'].includes(messageType) && !attachedFileObj && !hasTemplateAttachment) {
+      this.showToast(`Please select a ${messageType} file to attach, or switch to "Text Only".`, 'warning');
+      return;
+    }
+
+    if (this.state.waStatus.status !== 'connected' && !this.state.waStatus.simulationMode) {
+      this.showToast('WhatsApp is not connected! Please scan the QR code or enable Simulation Mode.', 'warning');
+      if (isAdmin) this.openWaModal();
+      return;
+    }
+
+    const delayInput = document.getElementById('broadcast-delay-input');
+    const delaySec = delayInput ? parseFloat(delayInput.value) || 2.5 : 2.5;
+    const delayMs = delaySec * 1000;
+
+    const attachmentLabel = this.state.currentAttachedFile ? `\nAttachment: ${this.state.currentAttachedFile.name}` : '';
+    const summaryText = `Title: ${title}\nType: ${messageType.toUpperCase()}${attachmentLabel}\nTarget Groups: ${selectedIds.length}\nDelay: ~${delaySec}s per group\n\nReady to dispatch?`;
+
+    this.openConfirmModal(
+      'Launch WhatsApp Broadcast',
+      summaryText,
+      async () => {
+        try {
+          this.showToast('Queueing broadcast job...', 'info');
+          let res;
+          if (isAdmin) {
+            const formData = new FormData();
+            formData.append('title', title);
+            formData.append('messageType', messageType);
+            formData.append('contentText', contentText);
+            formData.append('groupIds', JSON.stringify(selectedIds));
+            formData.append('delayMs', delayMs);
+
+            if (attachedFileObj) {
+              formData.append('mediaFile', attachedFileObj);
+            } else if (this.state.selectedTemplateId) {
+              formData.append('existingTemplateId', this.state.selectedTemplateId);
+            }
+            res = await API.launchDirectBroadcast(formData);
+          } else {
+            res = await API.startBroadcast(this.state.selectedTemplateId, selectedIds, delayMs);
+          }
+
+          this.state.activeJobId = res.job.id;
+          this.showToast(res.message, 'success');
+
+          this.showActiveBroadcastCard({
+            id: res.job.id,
+            total_groups: res.job.total,
+            success_count: 0,
+            fail_count: 0,
+            status: 'running',
+            template_title: res.job.templateTitle
+          });
+        } catch (err) {
+          this.showToast(err.message, 'error');
+        }
+      },
+      `Send to ${selectedIds.length} Groups`
+    );
+  },
+
+  showActiveBroadcastCard(job) {
+    const monitor = document.getElementById('broadcast-live-monitor');
+    if (!monitor) return;
+
+    monitor.classList.remove('hidden');
+    document.getElementById('live-job-id').textContent = `#${job.id}`;
+    document.getElementById('live-job-template').textContent = job.template_title || 'Announcement';
+    document.getElementById('live-progress-bar').style.width = '0%';
+    document.getElementById('live-progress-text').textContent = `0 / ${job.total_groups || 0} (0%)`;
+    document.getElementById('live-success-count').textContent = '0';
+    document.getElementById('live-fail-count').textContent = '0';
+    document.getElementById('live-current-group').textContent = 'Preparing queue...';
+    document.getElementById('live-logs-feed').innerHTML = `<div class="text-xs text-slate-400 py-1 font-mono">Queue started. Processing groups with anti-ban delay...</div>`;
+
+    monitor.scrollIntoView({ behavior: 'smooth' });
+  },
+
+  updateLiveBroadcastProgress(data) {
+    const monitor = document.getElementById('broadcast-live-monitor');
+    if (!monitor) return;
+    monitor.classList.remove('hidden');
+
+    document.getElementById('live-progress-bar').style.width = `${data.percentage}%`;
+    document.getElementById('live-progress-text').textContent = `${data.current} / ${data.total} (${data.percentage}%)`;
+    document.getElementById('live-success-count').textContent = data.successCount;
+    document.getElementById('live-fail-count').textContent = data.failCount;
+    document.getElementById('live-current-group').textContent = data.currentGroupName || 'Processing';
+
+    const feed = document.getElementById('live-logs-feed');
+    if (feed) {
+      const isFailed = data.lastStatus === 'failed';
+      const statusBadge = isFailed
+        ? `<span class="text-rose-400 font-bold ml-2">Failed ✕</span>`
+        : `<span class="text-emerald-400 font-bold ml-2">Processed ✓</span>`;
+      const errorLine = isFailed && data.lastError
+        ? `<div class="text-[11px] text-rose-300/90 mt-0.5 break-words">${escapeHtml(data.lastError)}</div>`
+        : '';
+
+      const logEntry = document.createElement('div');
+      logEntry.className = 'text-xs py-1 font-mono border-b border-slate-800 last:border-0';
+      logEntry.innerHTML = `
+        <div class="flex items-center justify-between gap-2">
+          <span class="truncate flex-1 text-slate-300">[${data.current}/${data.total}] Group: <strong>${escapeHtml(data.currentGroupName)}</strong></span>
+          ${statusBadge}
+        </div>
+        ${errorLine}
+      `;
+      feed.prepend(logEntry);
+    }
+  },
+
+  onBroadcastCompleted(data) {
+    this.showToast(`Broadcast completed! Success: ${data.successCount}, Failed: ${data.failCount}`, 'success');
+    document.getElementById('live-current-group').textContent = 'All messages delivered.';
+    document.getElementById('live-progress-bar').style.width = '100%';
+  },
+
+  onBroadcastCancelled(data) {
+    this.showToast('Broadcast cancelled: ' + (data.message || ''), 'warning');
+    document.getElementById('live-current-group').textContent = 'Cancelled.';
+  },
+
+  cancelActiveBroadcast() {
+    if (!this.state.activeJobId) return;
+    this.openConfirmModal(
+      'Stop Active Broadcast',
+      `Are you sure you want to stop broadcast Job #${this.state.activeJobId}?`,
+      async () => {
+        try {
+          await API.cancelBroadcast(this.state.activeJobId);
+          this.showToast('Broadcast cancellation requested.', 'info');
+        } catch (err) {
+          this.showToast(err.message, 'error');
+        }
+      },
+      'Stop Broadcast'
+    );
+  },
+
+  importGroupsFileDirect(event) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = async (e) => {
+      const content = e.target.result || '';
+      event.target.value = '';
+      try {
+        this.showToast(`Reading ${file.name} and matching groups...`, 'info');
+        const res = await API.quickPasteGroups(content, 'Imported');
+        this.showToast(res.message, 'success');
+
+        await this.refreshGroupsData();
+        if (res.groupIds && Array.isArray(res.groupIds)) {
+          res.groupIds.forEach(id => this.state.selectedGroupIds.add(id));
+        }
+        this.renderBroadcastGroups();
+      } catch (err) {
+        this.showToast(err.message, 'error');
+      }
+    };
+    reader.readAsText(file);
+  },
+
+  // -------------------------------------------------------------
+  // TEMPLATES VIEW
+  // -------------------------------------------------------------
+  async loadTemplatesView() {
+    try {
+      const res = await API.getTemplates();
+      this.state.templates = res.templates || [];
+      this.renderTemplatesList();
+      this.renderTemplateSelector();
+    } catch (err) {
+      this.showToast('Failed to load templates: ' + err.message, 'error');
+    }
+  },
+
+  renderTemplatesList() {
+    const container = document.getElementById('templates-cards-grid');
+    if (!container) return;
+
+    const isAdmin = this.state.user?.role === 'admin';
+    if (this.state.templates.length === 0) {
+      container.innerHTML = `
+        <div class="col-span-full py-16 text-center bg-white rounded-2xl border border-slate-200">
+          <p class="text-slate-500 font-medium text-base">No templates created yet.</p>
+          ${isAdmin ? '<button type="button" data-action="open-create-template-modal" class="mt-3 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-sm font-semibold transition cursor-pointer">Create First Template</button>' : ''}
+        </div>
+      `;
+      return;
+    }
+
+    container.innerHTML = this.state.templates.map(t => {
+      const typeBadges = {
+        text: 'bg-blue-50 text-blue-700 border-blue-200',
+        image: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+        document: 'bg-purple-50 text-purple-700 border-purple-200',
+        video: 'bg-amber-50 text-amber-700 border-amber-200',
+        audio: 'bg-rose-50 text-rose-700 border-rose-200'
+      };
+
+      return `
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm hover:shadow transition flex flex-col justify-between">
+          <div>
+            <div class="flex items-center justify-between gap-2 mb-3">
+              <span class="text-xs font-semibold px-2.5 py-1 rounded-full border ${typeBadges[t.message_type] || 'bg-slate-100 text-slate-700'}">
+                ${escapeHtml((t.message_type || 'text').toUpperCase())}
+              </span>
+              <span class="text-xs text-slate-400">${new Date(t.created_at).toLocaleDateString()}</span>
+            </div>
+            <h3 class="font-bold text-slate-900 text-base mb-2">${escapeHtml(t.title)}</h3>
+            ${
+              t.message_type === 'image' && t.file_url
+                ? `<div class="mb-3 rounded-xl overflow-hidden max-h-36 bg-slate-100 border border-slate-200"><img src="${escapeHtml(t.file_url)}" alt="${escapeHtml(t.file_name || 'Template image')}" class="w-full h-36 object-cover"></div>`
+                : ''
+            }
+            <p class="text-xs text-slate-600 whitespace-pre-wrap line-clamp-4 bg-slate-50 p-3 rounded-xl border border-slate-100 mb-3">${t.content_text ? escapeHtml(t.content_text) : '<span class="text-slate-400 italic">No text caption</span>'}</p>
+            ${
+              t.file_name
+                ? `
+              <div class="text-xs bg-slate-100 p-2 rounded-lg font-mono text-slate-700 flex items-center gap-2 mb-3 truncate">
+                <span>📎</span>
+                <span class="truncate flex-1">${escapeHtml(t.file_name)}</span>
+                <span class="text-slate-400">(${(t.file_size / 1024).toFixed(1)} KB)</span>
+              </div>
+            `
+                : ''
+            }
+          </div>
+          <div class="pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
+            <span>By: <strong>${escapeHtml(t.creator_name || 'Admin')}</strong></span>
+            <div class="flex items-center gap-1.5">
+              <button type="button" data-action="use-template" data-id="${t.id}" class="text-emerald-700 hover:text-emerald-900 font-bold px-2 py-1 rounded bg-emerald-50 hover:bg-emerald-100 transition cursor-pointer">
+                🚀 Load
+              </button>
+              ${isAdmin ? `
+              <button type="button" data-action="edit-template" data-id="${t.id}" class="text-purple-600 hover:text-purple-800 font-semibold px-2 py-1 rounded hover:bg-purple-50 transition cursor-pointer">
+                Edit
+              </button>
+              <button type="button" data-action="delete-template" data-id="${t.id}" class="text-rose-600 hover:text-rose-800 font-semibold px-2 py-1 rounded hover:bg-rose-50 transition cursor-pointer">
+                Delete
+              </button>
+              ` : ''}
+            </div>
+          </div>
+        </div>
+      `;
+    }).join('');
+  },
+
+  useTemplateInDispatcher(id) {
+    this.switchTab('broadcast');
+    setTimeout(() => {
+      const select = document.getElementById('broadcast-template-select');
+      if (select) select.value = String(id);
+      this.onTemplateDropdownChange(id);
+    }, 50);
+  },
+
+  openCreateTemplateModal() {
+    const modal = document.getElementById('create-template-modal');
+    if (modal) modal.classList.remove('hidden');
+    this.onMessageTypeChange();
+  },
+
+  closeCreateTemplateModal() {
+    const modal = document.getElementById('create-template-modal');
+    if (modal) modal.classList.add('hidden');
+  },
+
+  onMessageTypeChange() {
+    const type = document.getElementById('new-template-type')?.value;
+    const fileContainer = document.getElementById('template-file-upload-container');
+    const fileInput = document.getElementById('template-file-input');
+    const label = document.getElementById('file-upload-label');
+
+    if (!fileContainer || !fileInput || !label) return;
+
+    if (type === 'image') {
+      fileContainer.classList.remove('hidden');
+      fileInput.accept = 'image/*,.jpg,.jpeg,.png,.webp,.gif';
+      label.textContent = 'Select Image File (JPG, PNG, WebP)';
+    } else if (type === 'video') {
+      fileContainer.classList.remove('hidden');
+      fileInput.accept = 'video/mp4,video/webm,video/quicktime';
+      label.textContent = 'Select Video File (MP4, WebM, MOV)';
+    } else if (type === 'audio') {
+      fileContainer.classList.remove('hidden');
+      fileInput.accept = 'audio/*,.mp3,.wav,.ogg,.m4a';
+      label.textContent = 'Select Audio File (MP3, WAV, OGG)';
+    } else if (type === 'document') {
+      fileContainer.classList.remove('hidden');
+      fileInput.accept = '.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv';
+      label.textContent = 'Select Document File (PDF, Word, Excel, Text)';
+    } else {
+      fileContainer.classList.add('hidden');
+      fileInput.value = '';
+    }
+  },
+
+  async submitCreateTemplate(event) {
+    event.preventDefault();
+    const form = document.getElementById('create-template-form');
+    const formData = new FormData(form);
+
+    try {
+      const res = await API.createTemplate(formData);
+      this.showToast(res.message, 'success');
+      this.closeCreateTemplateModal();
+      form.reset();
+      this.loadTemplatesView();
+    } catch (err) {
+      this.showToast(err.message, 'error');
+    }
+  },
+
+  openEditTemplateModal(id) {
+    const template = this.state.templates.find(t => t.id === id);
+    if (!template) return;
+
+    document.getElementById('edit-template-id').value = template.id;
+    document.getElementById('edit-template-title').value = template.title;
+    document.getElementById('edit-template-type').value = template.message_type;
+    document.getElementById('edit-template-content').value = template.content_text || '';
+
+    const currentFileDiv = document.getElementById('edit-template-current-file');
+    if (currentFileDiv) {
+      currentFileDiv.textContent = template.file_name ? `Current file: ${template.file_name}` : 'No file attached';
+    }
+
+    this.onEditMessageTypeChange();
+    const modal = document.getElementById('edit-template-modal');
+    if (modal) modal.classList.remove('hidden');
+  },
+
+  closeEditTemplateModal() {
+    const modal = document.getElementById('edit-template-modal');
+    if (modal) modal.classList.add('hidden');
+  },
+
+  onEditMessageTypeChange() {
+    const type = document.getElementById('edit-template-type')?.value;
+    const container = document.getElementById('edit-template-file-container');
+    const input = document.getElementById('edit-template-file-input');
+    if (!container || !input) return;
+
+    if (type === 'text') {
+      container.classList.add('hidden');
+      input.value = '';
+    } else {
+      container.classList.remove('hidden');
+      if (type === 'image') input.accept = 'image/*,.jpg,.jpeg,.png,.webp,.gif';
+      else if (type === 'video') input.accept = 'video/*';
+      else if (type === 'audio') input.accept = 'audio/*';
+      else if (type === 'document') input.accept = '.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv';
+    }
+  },
+
+  async submitEditTemplate(event) {
+    event.preventDefault();
+    const id = document.getElementById('edit-template-id').value;
+    const title = document.getElementById('edit-template-title').value;
+    const messageType = document.getElementById('edit-template-type').value;
+    const contentText = document.getElementById('edit-template-content').value;
+    const fileInput = document.getElementById('edit-template-file-input');
+
+    const formData = new FormData();
+    formData.append('title', title);
+    formData.append('messageType', messageType);
+    formData.append('contentText', contentText);
+
+    if (fileInput && fileInput.files && fileInput.files[0]) {
+      formData.append('mediaFile', fileInput.files[0]);
+    }
+
+    try {
+      const res = await API.updateTemplate(id, formData);
+      this.showToast(res.message, 'success');
+      this.closeEditTemplateModal();
+      this.loadTemplatesView();
+    } catch (err) {
+      this.showToast(err.message, 'error');
+    }
+  },
+
+  deleteTemplate(id) {
+    const tpl = this.state.templates.find(t => t.id === id);
+    this.openConfirmModal(
+      'Delete Template',
+      `Are you sure you want to delete "${tpl ? tpl.title : 'this template'}"?`,
+      async () => {
+        try {
+          await API.deleteTemplate(id);
+          this.showToast('Template deleted successfully.', 'success');
+          this.loadTemplatesView();
+        } catch (err) {
+          this.showToast(err.message, 'error');
+        }
+      },
+      'Delete Template'
+    );
+  },
+
+  // -------------------------------------------------------------
+  // GROUPS DIRECTORY VIEW
+  // -------------------------------------------------------------
+  async loadGroupsView() {
+    try {
+      const res = await API.getGroups({ all: 'true' });
+      this.state.groups = res.groups || [];
+      this.state.groupCategories = res.categories || [];
+      this.populateCategoryFilters();
+      this.filterGroupsDirectory();
+    } catch (err) {
+      this.showToast('Failed to load groups: ' + err.message, 'error');
+    }
+  },
+
+  renderGroupsDirectory(groups) {
+    const tbody = document.getElementById('groups-table-body');
+    const totalCount = document.getElementById('groups-total-count');
+
+    if (totalCount) totalCount.textContent = `${groups.length} Groups`;
+    if (!tbody) return;
+
+    if (groups.length === 0) {
+      tbody.innerHTML = `
+        <tr>
+          <td colspan="5" class="py-12 text-center text-slate-400">
+            No groups match your filter. Click "Quick-Paste Groups", "Import File", or "Sync Live WhatsApp".
+          </td>
+        </tr>
+      `;
+      return;
+    }
+
+    const isAdmin = this.state.user?.role === 'admin';
+    const limit = this.state.dirRenderLimit || 200;
+    const slice = groups.slice(0, limit);
+    const hasMore = groups.length > slice.length;
+
+    tbody.innerHTML = slice.map((g, index) => `
+      <tr class="hover:bg-slate-50 transition border-b border-slate-100">
+        <td class="px-4 py-3 text-xs text-slate-400 font-mono">${index + 1}</td>
+        <td class="px-4 py-3 font-semibold text-slate-800 text-sm">${escapeHtml(g.group_name)}</td>
+        <td class="px-4 py-3 text-xs font-mono text-slate-500">${g.group_jid ? escapeHtml(g.group_jid) : '<span class="text-slate-400 italic">Auto-resolve</span>'}</td>
+        <td class="px-4 py-3">
+          <span class="px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-700">${escapeHtml(g.category || 'General')}</span>
+        </td>
+        <td class="px-4 py-3 text-right whitespace-nowrap">
+          ${isAdmin ? `
+          <button type="button" data-action="edit-group" data-id="${g.id}" class="text-purple-600 hover:text-purple-800 text-xs font-semibold px-2 py-1 rounded hover:bg-purple-50 transition mr-1 cursor-pointer">
+            Edit
+          </button>
+          <button type="button" data-action="delete-group" data-id="${g.id}" class="text-rose-600 hover:text-rose-800 text-xs font-semibold px-2 py-1 rounded hover:bg-rose-50 transition cursor-pointer">
+            Remove
+          </button>
+          ` : '<span class="text-xs text-slate-400">Read-Only</span>'}
+        </td>
+      </tr>
+    `).join('') + (hasMore ? `
+      <tr>
+        <td colspan="5" class="py-4 text-center bg-slate-50">
+          <button type="button" data-action="show-all-dir-groups"
+                  class="px-4 py-2 bg-white hover:bg-slate-100 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 cursor-pointer">
+            Show all ${groups.length} groups (showing first ${slice.length})
+          </button>
+        </td>
+      </tr>
+    ` : '');
+  },
+
+  filterGroupsDirectory() {
+    const search = document.getElementById('groups-dir-search')?.value || '';
+    const cat = document.getElementById('groups-dir-category-filter')?.value || 'All';
+
+    const filtered = this.state.groups.filter(g => {
+      if (cat && cat !== 'All' && g.category !== cat) return false;
+      return this.matchesGroupSearch(g, search);
+    });
+
+    this.renderGroupsDirectory(filtered);
+  },
+
+  openQuickPasteModal() {
+    const modal = document.getElementById('quick-paste-groups-modal');
+    if (modal) modal.classList.remove('hidden');
+    const ta = document.getElementById('quick-paste-textarea');
+    if (ta) ta.focus();
+  },
+
+  closeQuickPasteModal() {
+    const modal = document.getElementById('quick-paste-groups-modal');
+    if (modal) modal.classList.add('hidden');
+  },
+
+  async submitQuickPaste(event) {
+    event.preventDefault();
+    const textarea = document.getElementById('quick-paste-textarea');
+    const category = document.getElementById('quick-paste-category')?.value || 'Pasted';
+    const text = textarea ? textarea.value.trim() : '';
+
+    if (!text) {
+      this.showToast('Please paste at least one group name.', 'warning');
+      return;
+    }
+
+    try {
+      this.showToast('Matching & adding pasted groups...', 'info');
+      const res = await API.quickPasteGroups(text, category);
+      this.showToast(res.message, 'success');
+      this.closeQuickPasteModal();
+      if (textarea) textarea.value = '';
+
+      await this.refreshGroupsData();
+      if (res.groupIds && Array.isArray(res.groupIds)) {
+        res.groupIds.forEach(id => this.state.selectedGroupIds.add(id));
+      }
+
+      this.renderBroadcastGroups();
+      this.filterGroupsDirectory();
+    } catch (err) {
+      this.showToast(err.message, 'error');
+    }
+  },
+
+  openAddGroupModal() {
+    const modal = document.getElementById('add-group-modal');
+    if (modal) modal.classList.remove('hidden');
+    const input = document.getElementById('add-group-name');
+    if (input) input.focus();
+  },
+
+  closeAddGroupModal() {
+    const modal = document.getElementById('add-group-modal');
+    if (modal) modal.classList.add('hidden');
+  },
+
+  async submitAddGroup(event) {
+    event.preventDefault();
+    const name = document.getElementById('add-group-name')?.value.trim();
+    const jid = document.getElementById('add-group-jid')?.value.trim();
+    const cat = document.getElementById('add-group-category')?.value.trim() || 'General';
+
+    if (!name) {
+      this.showToast('Group name is required.', 'warning');
+      return;
+    }
+
+    try {
+      const res = await API.addGroup({ groupName: name, groupJid: jid, category: cat });
+      this.showToast(res.message, 'success');
+      this.closeAddGroupModal();
+      document.getElementById('add-group-name').value = '';
+      document.getElementById('add-group-jid').value = '';
+
+      await this.refreshGroupsData();
+      if (res.groupId) this.state.selectedGroupIds.add(res.groupId);
+
+      this.renderBroadcastGroups();
+      this.filterGroupsDirectory();
+    } catch (err) {
+      this.showToast(err.message, 'error');
+    }
+  },
+
+  openEditGroupModal(id) {
+    const group = this.state.groups.find(g => g.id === id);
+    if (!group) return;
+
+    document.getElementById('edit-group-id').value = group.id;
+    document.getElementById('edit-group-name').value = group.group_name;
+    document.getElementById('edit-group-jid').value = group.group_jid || '';
+    document.getElementById('edit-group-category').value = group.category || 'General';
+
+    const modal = document.getElementById('edit-group-modal');
+    if (modal) modal.classList.remove('hidden');
+  },
+
+  closeEditGroupModal() {
+    const modal = document.getElementById('edit-group-modal');
+    if (modal) modal.classList.add('hidden');
+  },
+
+  async submitEditGroup(event) {
+    event.preventDefault();
+    const id = document.getElementById('edit-group-id').value;
+    const name = document.getElementById('edit-group-name')?.value.trim();
+    const jid = document.getElementById('edit-group-jid')?.value.trim();
+    const cat = document.getElementById('edit-group-category')?.value.trim() || 'General';
+
+    if (!name) return;
+
+    try {
+      const res = await API.updateGroup(id, { groupName: name, groupJid: jid, category: cat });
+      this.showToast(res.message, 'success');
+      this.closeEditGroupModal();
+      await this.refreshGroupsData();
+    } catch (err) {
+      this.showToast(err.message, 'error');
+    }
+  },
+
+  openImportGroupsModal() {
+    const modal = document.getElementById('import-groups-modal');
+    if (modal) modal.classList.remove('hidden');
+  },
+
+  closeImportGroupsModal() {
+    const modal = document.getElementById('import-groups-modal');
+    if (modal) modal.classList.add('hidden');
+  },
+
+  async submitImportGroups(event) {
+    event.preventDefault();
+    const form = document.getElementById('import-groups-form');
+    const formData = new FormData(form);
+
+    try {
+      this.showToast('Importing groups...', 'info');
+      const res = await API.importGroups(formData);
+      this.showToast(res.message, 'success');
+      this.closeImportGroupsModal();
+      form.reset();
+      await this.refreshGroupsData();
+      if (res.groupIds && Array.isArray(res.groupIds)) {
+        res.groupIds.forEach(id => this.state.selectedGroupIds.add(id));
+      }
+      this.renderBroadcastGroups();
+    } catch (err) {
+      this.showToast(err.message, 'error');
+    }
+  },
+
+  async syncLiveGroups() {
+    try {
+      this.showToast('Syncing participating groups from WhatsApp...', 'info');
+      const res = await API.syncGroups();
+      this.showToast(res.message, 'success');
+      await this.refreshGroupsData();
+    } catch (err) {
+      this.showToast(err.message, 'error');
+    }
+  },
+
+  deleteGroup(id) {
+    const g = this.state.groups.find(x => x.id === id);
+    this.openConfirmModal(
+      'Remove Group',
+      `Remove "${g ? g.group_name : 'this group'}" from the directory?`,
+      async () => {
+        try {
+          await API.deleteGroup(id);
+          this.state.selectedGroupIds.delete(id);
+          this.showToast('Group removed.', 'success');
+          await this.refreshGroupsData();
+        } catch (err) {
+          this.showToast(err.message, 'error');
+        }
+      },
+      'Remove Group'
+    );
+  },
+
+  // -------------------------------------------------------------
+  // HISTORY & AUDIT LOGS VIEW
+  // -------------------------------------------------------------
+  async loadHistoryView() {
+    try {
+      const res = await API.getBroadcastHistory();
+      this.state.historyJobs = res.jobs || [];
+      this.renderHistoryTable(this.state.historyJobs);
+    } catch (err) {
+      this.showToast('Failed to load history: ' + err.message, 'error');
+    }
+  },
+
+  renderHistoryTable(jobs) {
+    const tbody = document.getElementById('history-table-body');
+    if (!tbody) return;
+
+    if (jobs.length === 0) {
+      tbody.innerHTML = `
+        <tr>
+          <td colspan="7" class="py-12 text-center text-slate-400">
+            No broadcast history recorded yet.
+          </td>
+        </tr>
+      `;
+      return;
+    }
+
+    const statusBadges = {
+      completed: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+      running: 'bg-blue-50 text-blue-700 border-blue-200',
+      queued: 'bg-amber-50 text-amber-700 border-amber-200',
+      cancelled: 'bg-slate-100 text-slate-600 border-slate-200',
+      failed: 'bg-rose-50 text-rose-700 border-rose-200'
+    };
+
+    tbody.innerHTML = jobs.map(j => `
+      <tr class="hover:bg-slate-50 transition border-b border-slate-100">
+        <td class="px-4 py-3 font-mono text-xs font-bold text-slate-800">#${j.id}</td>
+        <td class="px-4 py-3">
+          <div class="font-semibold text-slate-900 text-sm">${escapeHtml(j.template_title)}</div>
+          <div class="text-[10px] text-slate-400 uppercase font-mono">${escapeHtml(j.message_type)}</div>
+        </td>
+        <td class="px-4 py-3 text-xs text-slate-600">${escapeHtml(j.sender_name)}</td>
+        <td class="px-4 py-3 text-xs font-mono">
+          <span class="text-emerald-600 font-bold">${j.success_count}</span> / 
+          <span class="text-slate-700">${j.total_groups}</span>
+          ${j.fail_count > 0 ? `<span class="text-rose-500 font-bold">(${j.fail_count} failed)</span>` : ''}
+        </td>
+        <td class="px-4 py-3">
+          <span class="px-2 py-0.5 rounded-full text-xs font-medium border ${statusBadges[j.status] || 'bg-slate-100'}">
+            ${escapeHtml(j.status.toUpperCase())}
+          </span>
+        </td>
+        <td class="px-4 py-3 text-xs text-slate-400 whitespace-nowrap">
+          ${new Date(j.started_at).toLocaleString()}
+        </td>
+        <td class="px-4 py-3 text-right whitespace-nowrap">
+          <button type="button" data-action="view-job-details" data-id="${j.id}" class="text-emerald-600 hover:text-emerald-800 text-xs font-bold px-2 py-1 rounded hover:bg-emerald-50 transition mr-2 cursor-pointer">
+            Details
+          </button>
+          <a href="${API.getExportCsvUrl(j.id)}" download class="text-slate-600 hover:text-slate-900 text-xs font-semibold px-2 py-1 rounded hover:bg-slate-100 transition cursor-pointer">
+            CSV Export ⬇
+          </a>
+        </td>
+      </tr>
+    `).join('');
+  },
+
+  async viewJobDetails(jobId) {
+    try {
+      const res = await API.getJobLogs(jobId);
+      const modal = document.getElementById('job-details-modal');
+      const title = document.getElementById('job-details-title');
+      const list = document.getElementById('job-details-logs-list');
+
+      if (!modal || !list) return;
+
+      title.textContent = `Delivery Receipts for Job #${jobId}`;
+      modal.classList.remove('hidden');
+
+      if (!res.logs || res.logs.length === 0) {
+        list.innerHTML = `<div class="py-8 text-center text-slate-400 text-xs">No delivery logs recorded for this job.</div>`;
+        return;
+      }
+
+      list.innerHTML = res.logs.map((l, i) => `
+        <div class="p-2.5 rounded-xl border flex items-center justify-between text-xs ${
+          l.status === 'success' ? 'bg-emerald-50/40 border-emerald-100' : 'bg-rose-50/40 border-rose-100'
+        }">
+          <div class="flex items-center gap-2 truncate">
+            <span class="font-mono text-slate-400">#${i + 1}</span>
+            <span class="font-semibold text-slate-800">${escapeHtml(l.group_name)}</span>
+            <span class="text-[10px] text-slate-400 font-mono">(${escapeHtml(l.group_jid || 'simulated')})</span>
+          </div>
+          <div>
+            ${
+              l.status === 'success'
+                ? `<span class="text-emerald-600 font-bold flex items-center gap-1">Sent ✓</span>`
+                : `<span class="text-rose-600 font-bold" title="${escapeHtml(l.error_message || 'Failed')}">Failed ✕</span>`
+            }
+          </div>
+        </div>
+      `).join('');
+    } catch (err) {
+      this.showToast('Failed to load job details: ' + err.message, 'error');
+    }
+  },
+
+  closeJobDetailsModal() {
+    const modal = document.getElementById('job-details-modal');
+    if (modal) modal.classList.add('hidden');
+  },
+
+  // -------------------------------------------------------------
+  // DATABASE BACKUP VIEW (Admin Only)
+  // -------------------------------------------------------------
+  async loadBackupView() {
+    if (this.state.user?.role !== 'admin') {
+      this.showToast('Access denied: Admin role required for database backups.', 'error');
+      return;
+    }
+
+    try {
+      const res = await API.getBackups();
+      this.state.backups = res.backups || [];
+      this.renderBackupsTable(this.state.backups);
+    } catch (err) {
+      this.showToast('Failed to load backups: ' + err.message, 'error');
+    }
+  },
+
+  renderBackupsTable(backups) {
+    const tbody = document.getElementById('backups-table-body');
+    if (!tbody) return;
+
+    if (backups.length === 0) {
+      tbody.innerHTML = `
+        <tr>
+          <td colspan="4" class="py-12 text-center text-slate-400">
+            No backup archives found. Click "Create Manual Backup Now" to create your first snapshot.
+          </td>
+        </tr>
+      `;
+      return;
+    }
+
+    tbody.innerHTML = backups.map(b => `
+      <tr class="hover:bg-slate-50 transition border-b border-slate-100">
+        <td class="px-4 py-3 font-mono text-xs font-semibold text-slate-800">${escapeHtml(b.fileName)}</td>
+        <td class="px-4 py-3 text-xs font-mono text-slate-500">${escapeHtml(b.sizeFormatted)}</td>
+        <td class="px-4 py-3 text-xs text-slate-400">${new Date(b.createdAt).toLocaleString()}</td>
+        <td class="px-4 py-3 text-right whitespace-nowrap">
+          <a href="${API.getDownloadBackupUrl(b.fileName)}" download class="text-emerald-600 hover:text-emerald-800 text-xs font-bold px-2 py-1 rounded hover:bg-emerald-50 transition mr-2">
+            Download ⬇
+          </a>
+          <button type="button" data-action="delete-backup" data-filename="${escapeHtml(b.fileName)}" class="text-rose-600 hover:text-rose-800 text-xs font-semibold px-2 py-1 rounded hover:bg-rose-50 transition cursor-pointer">
+            Delete
+          </button>
+        </td>
+      </tr>
+    `).join('');
+  },
+
+  async triggerCreateBackup() {
+    try {
+      this.showToast('Creating database snapshot and media archive...', 'info');
+      const res = await API.createBackup();
+      this.showToast(res.message, 'success');
+      this.loadBackupView();
+    } catch (err) {
+      this.showToast(err.message, 'error');
+    }
+  },
+
+  deleteBackup(fileName) {
+    this.openConfirmModal(
+      'Delete Backup Archive',
+      `Are you sure you want to delete backup archive "${fileName}"?`,
+      async () => {
+        try {
+          await API.deleteBackup(fileName);
+          this.showToast('Backup archive deleted.', 'success');
+          this.loadBackupView();
+        } catch (err) {
+          this.showToast(err.message, 'error');
+        }
+      },
+      'Delete Backup'
+    );
+  },
+
+  // -------------------------------------------------------------
+  // USERS & SECURITY VIEW (Admin Only)
+  // -------------------------------------------------------------
+  async loadUsersView() {
+    if (this.state.user?.role !== 'admin') {
+      this.showToast('Access denied: Admin role required for security settings.', 'error');
+      return;
+    }
+
+    try {
+      const [usersRes, auditRes] = await Promise.all([
+        API.getUsers(),
+        API.getAuditLogs({ limit: 50 })
+      ]);
+      this.state.usersList = usersRes.users || [];
+      this.state.auditLogs = auditRes.logs || [];
+      this.renderUsersTable(this.state.usersList);
+      this.renderAuditTable(this.state.auditLogs);
+    } catch (err) {
+      this.showToast('Failed to load user management: ' + err.message, 'error');
+    }
+  },
+
+  renderUsersTable(users) {
+    const tbody = document.getElementById('users-table-body');
+    if (!tbody) return;
+
+    tbody.innerHTML = users.map(u => `
+      <tr class="hover:bg-slate-50 transition border-b border-slate-100">
+        <td class="px-4 py-3 font-mono text-xs text-slate-400">#${u.id}</td>
+        <td class="px-4 py-3 font-semibold text-slate-800 text-sm">${escapeHtml(u.display_name)}</td>
+        <td class="px-4 py-3 font-mono text-xs text-slate-600">${escapeHtml(u.username)}</td>
+        <td class="px-4 py-3">
+          <span class="px-2.5 py-0.5 rounded-full text-xs font-extrabold uppercase ${
+            u.role === 'admin' ? 'bg-purple-100 text-purple-800' : 'bg-blue-100 text-blue-800'
+          }">
+            ${escapeHtml(u.role)}
+          </span>
+        </td>
+        <td class="px-4 py-3">
+          <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold ${
+            u.is_active ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'
+          }">
+            ${u.is_active ? 'Active' : 'Disabled'}
+          </span>
+        </td>
+        <td class="px-4 py-3 text-right">
+          ${
+            u.id === this.state.user.id
+              ? `<span class="text-xs text-slate-400 italic">Current User</span>`
+              : `
+            <button type="button" data-action="toggle-user-status" data-id="${u.id}" data-next-active="${u.is_active ? 0 : 1}"
+                    class="text-xs font-semibold px-2 py-1 rounded transition cursor-pointer ${
+                      u.is_active ? 'text-amber-700 hover:bg-amber-50' : 'text-emerald-700 hover:bg-emerald-50'
+                    }">
+              ${u.is_active ? 'Deactivate' : 'Activate'}
+            </button>
+          `
+          }
+        </td>
+      </tr>
+    `).join('');
+  },
+
+  renderAuditTable(logs) {
+    const tbody = document.getElementById('audit-table-body');
+    if (!tbody) return;
+
+    if (logs.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="5" class="py-8 text-center text-slate-400">No audit logs recorded yet.</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = logs.map(l => `
+      <tr class="hover:bg-slate-50 transition border-b border-slate-100 text-xs">
+        <td class="px-4 py-2 text-slate-400 font-mono">${new Date(l.created_at).toLocaleString()}</td>
+        <td class="px-4 py-2 font-bold text-slate-800">${escapeHtml(l.username)}</td>
+        <td class="px-4 py-2 font-mono text-purple-700 font-bold">${escapeHtml(l.action)}</td>
+        <td class="px-4 py-2 text-slate-600 truncate max-w-xs">${escapeHtml(l.details || '-')}</td>
+        <td class="px-4 py-2 text-right font-mono text-slate-400">${escapeHtml(l.ip_address || '-')}</td>
+      </tr>
+    `).join('');
+  },
+
+  openCreateUserModal() {
+    const modal = document.getElementById('create-user-modal');
+    if (modal) modal.classList.remove('hidden');
+  },
+
+  closeCreateUserModal() {
+    const modal = document.getElementById('create-user-modal');
+    if (modal) modal.classList.add('hidden');
+  },
+
+  async submitCreateUser(event) {
+    event.preventDefault();
+    const displayName = document.getElementById('new-user-display-name')?.value.trim();
+    const username = document.getElementById('new-user-username')?.value.trim();
+    const role = document.getElementById('new-user-role')?.value;
+    const password = document.getElementById('new-user-password')?.value;
+
+    try {
+      const res = await API.createUser({ displayName, username, role, password });
+      this.showToast(res.message, 'success');
+      this.closeCreateUserModal();
+      event.target.reset();
+      this.loadUsersView();
+    } catch (err) {
+      this.showToast(err.message, 'error');
+    }
+  },
+
+  async toggleUserStatus(userId, isActive) {
+    try {
+      const res = await API.toggleUserStatus(userId, isActive);
+      this.showToast(res.message, 'success');
+      this.loadUsersView();
+    } catch (err) {
+      this.showToast(err.message, 'error');
+    }
+  },
+
+  async handleLogout() {
+    this.stopWaStatusPolling();
+    if (window.SocketClient) SocketClient.disconnect();
+    await API.logout();
+    this.state.user = null;
+    this.showToast('You have been logged out.', 'info');
+    this.renderLogin();
+  }
+};
+
+window.App = App;
+
+// Start app on DOM loaded
+window.addEventListener('DOMContentLoaded', () => App.init());

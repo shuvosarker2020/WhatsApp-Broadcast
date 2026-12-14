@@ -1,0 +1,1437 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>WhatsBroadcast Enterprise — Multi-Group Message Dispatcher</title>
+  <!-- Tailwind CSS via CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Socket.IO client -->
+  <script src="/socket.io/socket.io.js"></script>
+  <link rel="stylesheet" href="/css/styles.css">
+</head>
+<body class="bg-slate-50 text-slate-900 min-h-screen flex flex-col antialiased">
+
+  <!-- Toast Notification Container -->
+  <div id="toast-container" class="fixed top-5 right-5 z-[60] flex flex-col gap-2 max-w-sm pointer-events-none"></div>
+
+  <!-- ============================================================= -->
+  <!-- 1. LOGIN SCREEN -->
+  <!-- ============================================================= -->
+  <div id="login-view" class="min-h-screen flex items-center justify-center p-4 bg-gradient-to-br from-slate-900 via-slate-800 to-emerald-950">
+    <div class="w-full max-w-md bg-white/95 backdrop-blur-xl rounded-3xl p-8 shadow-2xl border border-white/20">
+      
+      <!-- Brand Header -->
+      <div class="text-center mb-6">
+        <div class="w-16 h-16 bg-gradient-to-tr from-emerald-500 to-teal-400 rounded-2xl mx-auto flex items-center justify-center text-3xl shadow-lg shadow-emerald-500/30 text-white mb-3">
+          💬
+        </div>
+        <h1 class="text-2xl font-extrabold text-slate-900 tracking-tight">WhatsBroadcast</h1>
+        <p class="text-xs text-slate-500 mt-1 uppercase tracking-wider font-semibold">Enterprise WhatsApp Gateway & Dispatcher</p>
+      </div>
+
+      <!-- Login Form -->
+      <form id="login-form" action="javascript:void(0);" class="space-y-4">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">Username</label>
+          <input id="login-username" type="text" required autocomplete="username" placeholder="Enter username"
+                 class="w-full px-4 py-3 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 text-sm transition">
+        </div>
+
+        <div>
+          <div class="flex items-center justify-between mb-1.5">
+            <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider">Password</label>
+            <button id="btn-toggle-pass-top" type="button" class="text-xs text-slate-400 hover:text-slate-600 font-medium cursor-pointer">Show / Hide</button>
+          </div>
+          <div class="relative">
+            <input id="login-password" type="password" required autocomplete="current-password" placeholder="Enter password"
+                   class="w-full px-4 py-3 pr-10 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 text-sm transition font-mono">
+            <button id="btn-toggle-pass-eye" type="button" class="absolute right-3 top-3 text-slate-400 hover:text-slate-600 text-sm cursor-pointer">
+              👁️
+            </button>
+          </div>
+        </div>
+
+        <!-- Inline Feedback Box -->
+        <div id="login-feedback" class="hidden rounded-xl p-3 text-xs font-semibold transition-all"></div>
+
+        <button id="login-submit-btn" type="submit"
+                class="w-full py-3.5 bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white font-bold rounded-xl shadow-lg shadow-emerald-500/25 transition transform active:scale-[0.98] cursor-pointer">
+          <span>Sign In to Portal</span>
+        </button>
+      </form>
+
+      <!-- Instant 1-Click Browser Navigation Links (Hidden in production unless ENABLE_DEMO_LOGIN=true) -->
+      <div id="demo-login-section" class="hidden mt-6 pt-5 border-t border-slate-100">
+        <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400 text-center mb-2.5">Instant Direct Login Links</div>
+        <div class="grid grid-cols-2 gap-2">
+          <a href="/api/auth/auto-login/admin"
+             class="px-3 py-2 bg-slate-50 hover:bg-emerald-50 border border-slate-200 hover:border-emerald-300 rounded-xl text-left transition block cursor-pointer group">
+            <div class="font-bold text-xs text-slate-800 group-hover:text-emerald-700 flex items-center justify-between">
+              <span>Admin Account</span>
+              <span class="text-emerald-600 font-bold text-sm">➔</span>
+            </div>
+            <div class="text-[10px] text-purple-600 font-semibold uppercase">Full Admin Access</div>
+          </a>
+          <a href="/api/auth/auto-login/user"
+             class="px-3 py-2 bg-slate-50 hover:bg-blue-50 border border-slate-200 hover:border-blue-300 rounded-xl text-left transition block cursor-pointer group">
+            <div class="font-bold text-xs text-slate-800 group-hover:text-blue-700 flex items-center justify-between">
+              <span>Normal User</span>
+              <span class="text-blue-600 font-bold text-sm">➔</span>
+            </div>
+            <div class="text-[10px] text-blue-600 font-semibold uppercase">Dispatcher Account</div>
+          </a>
+        </div>
+      </div>
+
+      <div class="text-center mt-5 text-[11px] text-slate-400">
+        Protected with bcrypt password hashing, JWT sessions & OWASP rate limiting.
+      </div>
+    </div>
+  </div>
+
+
+  <!-- ============================================================= -->
+  <!-- 2. MAIN APPLICATION DASHBOARD -->
+  <!-- ============================================================= -->
+  <div id="app-view" class="hidden min-h-screen flex flex-col">
+
+    <!-- Top Header Bar -->
+    <header class="sticky top-0 z-30 bg-white/90 backdrop-blur-md border-b border-slate-200 px-4 py-2.5 flex items-center justify-between">
+      <!-- Left: Logo & Mobile Hamburger -->
+      <div class="flex items-center gap-3">
+        <button type="button" data-action="toggle-mobile-drawer" class="md:hidden p-2 rounded-xl text-slate-600 hover:bg-slate-100 cursor-pointer">
+          <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/></svg>
+        </button>
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-gradient-to-tr from-emerald-500 to-teal-400 text-white flex items-center justify-center font-bold text-lg shadow-md shadow-emerald-500/20">
+            💬
+          </div>
+          <div>
+            <div class="font-extrabold text-slate-900 text-sm leading-tight flex items-center gap-1.5">
+              WhatsBroadcast
+              <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 uppercase">Enterprise</span>
+            </div>
+            <div class="text-[10px] text-slate-400 font-medium hidden sm:block">1000+ Groups • Text, Docs, Images & Media</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right: WhatsApp Status Badge + User Profile -->
+      <div class="flex items-center gap-2 sm:gap-4">
+        <button id="wa-status-pill" type="button" data-action="open-wa-modal" class="flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-600 border border-slate-200 transition hover:shadow-sm cursor-pointer">
+          <span id="wa-status-dot" class="w-2.5 h-2.5 rounded-full bg-slate-400"></span>
+          <span id="wa-status-text" class="truncate max-w-[140px] sm:max-w-none">Checking WhatsApp...</span>
+        </button>
+
+        <div class="flex items-center gap-2 border-l border-slate-200 pl-2 sm:pl-4">
+          <div class="text-right hidden sm:block">
+            <div id="user-display-name" class="font-bold text-xs text-slate-800">User</div>
+            <div id="user-role-badge" class="text-[9px] font-extrabold uppercase px-1.5 py-0.2 rounded bg-slate-100 text-slate-600 inline-block">USER</div>
+          </div>
+          <button type="button" data-action="logout" title="Logout"
+                  class="p-2 rounded-xl text-slate-500 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"/></svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Workspace Container -->
+    <div class="flex-1 flex max-w-7xl w-full mx-auto pb-20 md:pb-6">
+
+      <!-- Desktop Sidebar Navigation -->
+      <aside class="hidden md:flex flex-col w-64 p-4 border-r border-slate-200 space-y-1 shrink-0">
+        <div class="px-3 py-2 text-[10px] font-extrabold text-slate-400 uppercase tracking-wider">Broadcast Operations</div>
+        
+        <button type="button" data-tab="broadcast"
+                class="nav-tab w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition text-left cursor-pointer">
+          <span>🚀</span>
+          <span>Broadcast Dispatcher</span>
+        </button>
+
+        <button type="button" data-tab="templates"
+                class="nav-tab w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition text-left cursor-pointer">
+          <span>📋</span>
+          <span>Templates Library</span>
+        </button>
+
+        <button type="button" data-tab="groups"
+                class="nav-tab w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition text-left cursor-pointer">
+          <span>👥</span>
+          <span>WhatsApp Groups</span>
+        </button>
+
+        <button type="button" data-tab="history"
+                class="nav-tab w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition text-left cursor-pointer">
+          <span>📊</span>
+          <span>History & Reports</span>
+        </button>
+
+        <!-- Admin Only Navigation Section -->
+        <div class="admin-only pt-4 border-t border-slate-200 mt-4 space-y-1">
+          <div class="px-3 py-1 text-[10px] font-extrabold text-purple-600 uppercase tracking-wider flex items-center justify-between">
+            <span>Admin Zone</span>
+            <span class="bg-purple-100 text-purple-800 px-1 rounded text-[9px]">FULL ACCESS</span>
+          </div>
+
+          <button type="button" data-tab="backup"
+                  class="nav-tab w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition text-left cursor-pointer">
+            <span>💾</span>
+            <span>Database Backup</span>
+          </button>
+
+          <button type="button" data-tab="users"
+                  class="nav-tab w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition text-left cursor-pointer">
+            <span>🛡️</span>
+            <span>Security & Audit</span>
+          </button>
+        </div>
+
+        <!-- WhatsApp Quick Link Box -->
+        <div class="mt-auto pt-6">
+          <div class="bg-slate-100/70 border border-slate-200 rounded-2xl p-3 text-xs">
+            <div class="font-bold text-slate-700 mb-1 flex items-center gap-1.5">
+              <span>📱</span> WhatsApp Gateway
+            </div>
+            <p class="text-slate-500 text-[11px] mb-2 leading-relaxed">
+              Scan QR code to connect WhatsApp Web, or toggle Simulation Mode for instant testing.
+            </p>
+            <button type="button" data-action="open-wa-modal" class="w-full py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-semibold transition text-center cursor-pointer">
+              Device Manager
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Main Content Area -->
+      <main class="flex-1 p-4 sm:p-6 overflow-y-auto">
+
+        <!-- ========================================================= -->
+        <!-- PANEL 1: BROADCAST DISPATCHER -->
+        <!-- ========================================================= -->
+        <div id="panel-broadcast" class="tab-panel space-y-6">
+
+          <!-- Header -->
+          <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <div>
+              <h2 class="text-xl font-extrabold text-slate-900 tracking-tight">Broadcast Dispatcher</h2>
+              <p class="text-xs text-slate-500">Edit message text, upload images/documents, search any group, and dispatch across 1000+ groups.</p>
+            </div>
+          </div>
+
+          <!-- LIVE BROADCAST PROGRESS MONITOR -->
+          <div id="broadcast-live-monitor" class="hidden bg-gradient-to-br from-slate-900 to-slate-800 text-white rounded-3xl p-6 shadow-2xl border border-slate-700">
+            <div class="flex items-center justify-between mb-4">
+              <div class="flex items-center gap-3">
+                <span class="w-3 h-3 rounded-full bg-emerald-400 pulse-green"></span>
+                <div>
+                  <div class="font-extrabold text-base flex items-center gap-2">
+                    Broadcast In Progress
+                    <span id="live-job-id" class="text-xs bg-slate-800 px-2 py-0.5 rounded font-mono text-emerald-400">#0</span>
+                  </div>
+                  <div id="live-job-template" class="text-xs text-slate-400">Template Title</div>
+                </div>
+              </div>
+              <button type="button" data-action="cancel-broadcast" class="px-3 py-1.5 bg-rose-600/80 hover:bg-rose-600 text-white rounded-xl text-xs font-bold transition cursor-pointer">
+                Stop Broadcast
+              </button>
+            </div>
+
+            <div class="space-y-1.5 mb-4">
+              <div class="flex justify-between text-xs font-semibold">
+                <span id="live-current-group" class="text-slate-300 truncate max-w-[200px] sm:max-w-md">Processing groups...</span>
+                <span id="live-progress-text" class="text-emerald-400 font-mono">0 / 0 (0%)</span>
+              </div>
+              <div class="w-full h-3 bg-slate-700 rounded-full overflow-hidden">
+                <div id="live-progress-bar" class="h-full bg-gradient-to-r from-emerald-500 to-teal-400 transition-all duration-300 rounded-full" style="width: 0%"></div>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center mb-4">
+              <div class="bg-slate-800/60 rounded-xl p-2.5 border border-slate-700">
+                <div class="text-[10px] uppercase font-bold text-slate-400">Success</div>
+                <div id="live-success-count" class="text-lg font-extrabold text-emerald-400">0</div>
+              </div>
+              <div class="bg-slate-800/60 rounded-xl p-2.5 border border-slate-700">
+                <div class="text-[10px] uppercase font-bold text-slate-400">Failed</div>
+                <div id="live-fail-count" class="text-lg font-extrabold text-rose-400">0</div>
+              </div>
+              <div class="bg-slate-800/60 rounded-xl p-2.5 border border-slate-700">
+                <div class="text-[10px] uppercase font-bold text-slate-400">Anti-Ban Pacing</div>
+                <div class="text-lg font-extrabold text-blue-400">Active (Jitter)</div>
+              </div>
+              <div class="bg-slate-800/60 rounded-xl p-2.5 border border-slate-700">
+                <div class="text-[10px] uppercase font-bold text-slate-400">Gateway</div>
+                <div class="text-lg font-extrabold text-purple-400">Direct Socket</div>
+              </div>
+            </div>
+
+            <div class="bg-slate-950/80 rounded-2xl p-3 border border-slate-800">
+              <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">Live Delivery Stream</div>
+              <div id="live-logs-feed" class="h-24 overflow-y-auto space-y-1 pr-1 font-mono text-xs"></div>
+            </div>
+          </div>
+
+          <!-- ======================================================= -->
+          <!-- STEP 1: COMPOSE MESSAGE, EDIT TEXT & ATTACH IMAGE/DOCS -->
+          <!-- ======================================================= -->
+          <div id="step1-composer-card" class="bg-white rounded-3xl p-5 sm:p-6 border border-slate-200 shadow-sm space-y-5">
+            
+            <!-- Step Header + Template Quick-Loader Bar -->
+            <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+              <div>
+                <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 mr-2">STEP 1</span>
+                <span class="font-extrabold text-slate-900 text-base">Compose Message & Attach Media</span>
+                <p class="text-xs text-slate-500 mt-0.5">Edit text freely, load saved templates or .txt files, and select photos, docs, videos, or audio.</p>
+              </div>
+
+              <!-- Action Controls -->
+              <div class="flex flex-wrap items-center gap-2">
+                <select id="broadcast-template-select"
+                        class="px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold bg-slate-50 text-slate-700 focus:outline-none cursor-pointer">
+                  <option value="">⚡ Load a Saved Template...</option>
+                </select>
+
+                <!-- Load .txt file label (Admin only) -->
+                <label class="admin-only relative overflow-hidden px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold cursor-pointer transition inline-flex items-center gap-1.5">
+                  <span>📄</span>
+                  <span>Load .txt File</span>
+                  <input id="load-txt-file-input" type="file" accept=".txt,.text,text/plain"
+                         class="absolute inset-0 w-full h-full opacity-0 cursor-pointer">
+                </label>
+
+                <button type="button" data-action="open-save-template-modal"
+                        class="admin-only px-3 py-2 rounded-xl bg-purple-50 hover:bg-purple-100 border border-purple-200 text-purple-700 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer">
+                  <span>💾</span>
+                  <span>Save as Template</span>
+                </button>
+
+                <button type="button" data-action="clear-composer"
+                        class="admin-only px-2.5 py-2 rounded-xl text-slate-500 hover:text-slate-800 hover:bg-slate-100 text-xs font-semibold transition cursor-pointer" title="Clear Text & Attachment">
+                  ✕ Clear
+                </button>
+              </div>
+            </div>
+
+            <!-- Read-only notice for non-admin users -->
+            <div id="user-readonly-banner" class="hidden p-3 bg-amber-50 border border-amber-200 rounded-2xl text-xs font-semibold text-amber-800 flex items-center gap-2">
+              <span>🔒</span>
+              <span>Security Locked: Official Administrator Defined Template. Normal users select an approved template and target WhatsApp groups, and cannot rewrite messages.</span>
+            </div>
+
+            <!-- Subject / Campaign Reference Title -->
+            <div>
+              <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">Message Title / Subject</label>
+              <input id="broadcast-subject-title" type="text" placeholder="e.g. Urgent Update: Scheduled Maintenance Notice"
+                     class="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/20">
+            </div>
+
+            <!-- PROMINENT IMAGE & MEDIA ATTACHMENT BOX -->
+            <div class="p-4 bg-slate-50/80 border border-slate-200 rounded-2xl space-y-3">
+              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div class="flex items-center gap-2">
+                  <span class="text-base">🖼️</span>
+                  <span class="text-xs font-bold text-slate-800 uppercase tracking-wider">Photo / Image / File Attachment</span>
+                  <span id="attached-status-pill" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-200 text-slate-600 uppercase">Text Only (No File)</span>
+                </div>
+
+                <!-- Message Type Pills (Admin only) -->
+                <div class="admin-only flex flex-wrap gap-1">
+                  <button type="button" data-msg-type="text" id="btn-type-text"
+                          class="px-2.5 py-1 rounded-lg text-xs font-bold transition bg-emerald-600 text-white cursor-pointer">
+                    📝 Text Only
+                  </button>
+                  <button type="button" data-msg-type="image" id="btn-type-image"
+                          class="px-2.5 py-1 rounded-lg text-xs font-bold transition bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 cursor-pointer">
+                    🖼️ Image + Caption
+                  </button>
+                  <button type="button" data-msg-type="document" id="btn-type-document"
+                          class="px-2.5 py-1 rounded-lg text-xs font-bold transition bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 cursor-pointer">
+                    📄 Document
+                  </button>
+                  <button type="button" data-msg-type="video" id="btn-type-video"
+                          class="px-2.5 py-1 rounded-lg text-xs font-bold transition bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 cursor-pointer">
+                    🎥 Video
+                  </button>
+                  <button type="button" data-msg-type="audio" id="btn-type-audio"
+                          class="px-2.5 py-1 rounded-lg text-xs font-bold transition bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 cursor-pointer">
+                    🎵 Audio
+                  </button>
+                </div>
+              </div>
+
+              <!-- Direct Native File Picker & Drag-and-Drop Box -->
+              <div id="media-attachment-dropzone" class="space-y-3">
+                <div id="media-drop-target" class="admin-only relative border-2 border-dashed border-slate-300 hover:border-emerald-500 rounded-2xl p-4 bg-white text-center transition flex flex-col items-center justify-center gap-2">
+                  <div class="w-10 h-10 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center text-xl">
+                    📸
+                  </div>
+                  <div class="text-xs font-bold text-slate-800">
+                    Choose Photo, Image, Document, Video, or Drag &amp; Drop Here
+                  </div>
+                  <input id="broadcast-media-file-input" type="file"
+                         accept="image/*,.jpg,.jpeg,.png,.webp,.gif,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.mp4,.webm,.mov,.mp3,.ogg,.wav,.m4a"
+                         class="block w-full max-w-sm mx-auto text-xs text-slate-600 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-emerald-600 file:text-white hover:file:bg-emerald-700 cursor-pointer">
+                  <div class="text-[11px] text-slate-400">
+                    Supports JPG, PNG, WebP, GIF, PDF, Word, Excel, PowerPoint, MP4, MP3 (up to 25MB) • Tip: You can also paste screenshots (Ctrl+V)
+                  </div>
+                </div>
+
+                <!-- Live Attachment Thumbnail & Details Box -->
+                <div id="media-attachment-preview-box" class="hidden p-3 bg-white rounded-xl border border-slate-200 flex items-center justify-between gap-3">
+                  <div class="flex items-center gap-3 min-w-0">
+                    <div id="attachment-thumb-container" class="w-14 h-14 rounded-lg bg-slate-100 flex items-center justify-center overflow-hidden shrink-0"></div>
+                    <div class="min-w-0">
+                      <div id="attachment-filename" class="font-bold text-xs text-slate-900 truncate">file.png</div>
+                      <div id="attachment-filesize" class="text-[11px] text-slate-400 font-mono">0 KB</div>
+                    </div>
+                  </div>
+                  <button type="button" data-action="remove-broadcast-file" class="admin-only px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-xl text-xs font-bold transition cursor-pointer shrink-0">
+                    ✕ Remove File
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- EDITABLE MESSAGE CONTENT TEXTAREA WITH FORMATTING BAR -->
+            <div class="space-y-2">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider">
+                  Message Content / Text Template
+                </label>
+
+                <div class="admin-only flex items-center gap-1.5">
+                  <span class="text-[10px] font-bold text-purple-600 uppercase">Tags:</span>
+                  <button type="button" data-insert-text="{group_name}" title="Automatically replaced with the real WhatsApp Group Name"
+                          class="px-2 py-0.5 bg-purple-50 hover:bg-purple-100 border border-purple-200 text-purple-700 rounded-lg text-xs font-bold transition cursor-pointer">
+                    + {group_name}
+                  </button>
+                  <button type="button" data-insert-text="{date}" title="Inserts today's date"
+                          class="px-2 py-0.5 bg-purple-50 hover:bg-purple-100 border border-purple-200 text-purple-700 rounded-lg text-xs font-bold transition cursor-pointer">
+                    + {date}
+                  </button>
+                  <button type="button" data-insert-text="{time}" title="Inserts current time"
+                          class="px-2 py-0.5 bg-purple-50 hover:bg-purple-100 border border-purple-200 text-purple-700 rounded-lg text-xs font-bold transition cursor-pointer">
+                    + {time}
+                  </button>
+                </div>
+              </div>
+
+              <!-- Formatting & Emojis Bar (Admin only) -->
+              <div class="admin-only flex flex-wrap items-center justify-between gap-2 p-2 bg-slate-50 rounded-xl border border-slate-200 text-xs">
+                <div class="flex items-center gap-1">
+                  <span class="text-[10px] font-bold text-slate-400 uppercase mr-1">Format:</span>
+                  <button type="button" data-format-prefix="*" data-format-suffix="*" title="Bold (*text*)" class="px-2.5 py-1 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg font-bold text-slate-800 cursor-pointer">B</button>
+                  <button type="button" data-format-prefix="_" data-format-suffix="_" title="Italic (_text_)" class="px-2.5 py-1 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg italic font-serif text-slate-800 cursor-pointer">I</button>
+                  <button type="button" data-format-prefix="~" data-format-suffix="~" title="Strikethrough (~text~)" class="px-2.5 py-1 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg line-through text-slate-800 cursor-pointer">S</button>
+                  <button type="button" data-format-prefix="```" data-format-suffix="```" title="Monospace (```code```)" class="px-2.5 py-1 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg font-mono text-[11px] text-slate-800 cursor-pointer">Mono</button>
+                </div>
+
+                <div class="flex items-center gap-1 overflow-x-auto text-sm">
+                  <span class="text-[10px] font-bold text-slate-400 uppercase mr-1 shrink-0">Emojis:</span>
+                  <button type="button" data-insert-text="👋 " class="hover:scale-125 transition p-0.5 cursor-pointer">👋</button>
+                  <button type="button" data-insert-text="📢 " class="hover:scale-125 transition p-0.5 cursor-pointer">📢</button>
+                  <button type="button" data-insert-text="⚠️ " class="hover:scale-125 transition p-0.5 cursor-pointer">⚠️</button>
+                  <button type="button" data-insert-text="✅ " class="hover:scale-125 transition p-0.5 cursor-pointer">✅</button>
+                  <button type="button" data-insert-text="🚀 " class="hover:scale-125 transition p-0.5 cursor-pointer">🚀</button>
+                  <button type="button" data-insert-text="💬 " class="hover:scale-125 transition p-0.5 cursor-pointer">💬</button>
+                  <button type="button" data-insert-text="📅 " class="hover:scale-125 transition p-0.5 cursor-pointer">📅</button>
+                  <button type="button" data-insert-text="⏰ " class="hover:scale-125 transition p-0.5 cursor-pointer">⏰</button>
+                  <button type="button" data-insert-text="📌 " class="hover:scale-125 transition p-0.5 cursor-pointer">📌</button>
+                  <button type="button" data-insert-text="🔔 " class="hover:scale-125 transition p-0.5 cursor-pointer">🔔</button>
+                </div>
+              </div>
+
+              <textarea id="broadcast-message-text" rows="5"
+                        placeholder="Type your WhatsApp message or image caption here, click 'Load .txt File' above, or drag a .txt file here. Supports *bold*, _italic_, and {group_name} tags..."
+                        class="w-full px-4 py-3 rounded-2xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/20 font-sans leading-relaxed"></textarea>
+            </div>
+
+            <!-- REAL-TIME WHATSAPP PHONE MESSAGE BUBBLE PREVIEW -->
+            <div class="p-4 bg-emerald-950/5 border border-emerald-500/20 rounded-2xl space-y-2">
+              <div class="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-emerald-800">
+                <span>📱 Real-Time WhatsApp Recipient View</span>
+                <span class="text-slate-500 font-normal">Personalized for: <strong>Sample VIP WhatsApp Group</strong></span>
+              </div>
+
+              <div class="max-w-md bg-emerald-50 rounded-2xl rounded-tl-none p-3 shadow-sm border border-emerald-200 text-slate-800 text-sm leading-relaxed space-y-2">
+                <div id="bubble-image-preview-container" class="hidden rounded-xl overflow-hidden max-h-48 bg-slate-100 border border-emerald-200">
+                  <img id="bubble-image-preview" alt="Preview" class="w-full h-auto object-cover max-h-48">
+                </div>
+
+                <div id="bubble-text-preview" class="whitespace-pre-wrap">
+                  <span class="text-slate-400 italic">Type a message above or attach an image to preview real-time WhatsApp output...</span>
+                </div>
+
+                <div class="text-[10px] text-slate-400 text-right font-mono" id="bubble-timestamp">12:00 PM ✓✓</div>
+              </div>
+            </div>
+
+          </div>
+
+          <!-- ======================================================= -->
+          <!-- STEP 2: TARGET WHATSAPP GROUPS (SEARCH, PASTE, .TXT, LIVE SYNC) -->
+          <!-- ======================================================= -->
+          <div class="bg-white rounded-3xl p-5 sm:p-6 border border-slate-200 shadow-sm space-y-4">
+            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-100 pb-3">
+              <div>
+                <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 mr-2">STEP 2</span>
+                <span class="font-extrabold text-slate-900 text-base">Select &amp; Search WhatsApp Groups</span>
+              </div>
+              <div class="flex flex-wrap items-center gap-2">
+                <div id="selected-groups-count-badge" class="px-3 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                  0 Selected
+                </div>
+                <button type="button" data-action="open-quick-paste-modal" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-sm cursor-pointer">
+                  <span>📋</span> Paste Group Text
+                </button>
+                <label class="relative overflow-hidden px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition inline-flex items-center gap-1 cursor-pointer">
+                  <span>📥</span>
+                  <span>Load .txt Groups</span>
+                  <input id="import-groups-direct-input" type="file" accept=".txt,.csv,text/plain"
+                         class="absolute inset-0 w-full h-full opacity-0 cursor-pointer">
+                </label>
+                <button type="button" data-action="open-add-group-modal" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition flex items-center gap-1 cursor-pointer">
+                  <span>➕</span> Add Group
+                </button>
+              </div>
+            </div>
+
+            <!-- Prominent Search & Filter Bar -->
+            <div class="flex flex-col sm:flex-row gap-2">
+              <div class="flex-1 flex gap-1.5">
+                <div class="relative flex-1">
+                  <span class="absolute left-3.5 top-2.5 text-slate-400 text-sm pointer-events-none">🔍</span>
+                  <input id="broadcast-group-search" type="text"
+                         placeholder="Search any group by name, keyword, or comma-separated list..."
+                         class="w-full pl-9 pr-9 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500">
+                  <button id="btn-clear-group-search" type="button" data-action="clear-group-search" title="Clear search"
+                          class="hidden absolute right-2.5 top-2 px-1.5 py-0.5 text-xs text-slate-400 hover:text-slate-700 cursor-pointer">✕</button>
+                </div>
+                <button type="button" data-action="search-groups-now"
+                        class="px-4 py-2.5 bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-xs font-bold whitespace-nowrap transition cursor-pointer">
+                  Find Group
+                </button>
+              </div>
+              <div class="flex flex-wrap gap-2">
+                <select id="broadcast-group-category-filter"
+                        class="px-3 py-2.5 rounded-xl border border-slate-200 text-sm bg-white focus:outline-none cursor-pointer">
+                  <option value="All">All Categories</option>
+                </select>
+                <button type="button" data-action="sync-groups" class="px-3 py-2 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 rounded-xl text-xs font-semibold whitespace-nowrap transition cursor-pointer flex items-center gap-1">
+                  <span>🔄</span> Sync Live
+                </button>
+              </div>
+            </div>
+
+            <!-- Group Match & Selection Action Bar -->
+            <div class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-slate-50 rounded-2xl border border-slate-200/80 text-xs">
+              <div id="groups-filter-summary" class="font-semibold text-slate-600">
+                Loading groups...
+              </div>
+              <div class="flex flex-wrap items-center gap-1.5">
+                <button id="btn-select-matching-groups" type="button" data-action="select-matching-groups"
+                        class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition cursor-pointer">
+                  ✓ Select Matching
+                </button>
+                <button type="button" data-action="deselect-matching-groups"
+                        class="px-2.5 py-1 bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 rounded-lg text-xs font-semibold transition cursor-pointer">
+                  Unselect Matching
+                </button>
+                <button id="btn-toggle-selected-only" type="button" data-action="toggle-selected-only"
+                        class="px-2.5 py-1 bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 rounded-lg text-xs font-semibold transition cursor-pointer">
+                  ☑️ Selected Only
+                </button>
+                <button type="button" data-action="select-all-groups"
+                        class="px-2.5 py-1 bg-slate-200/70 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold transition cursor-pointer">
+                  Select All
+                </button>
+                <button type="button" data-action="deselect-all-groups"
+                        class="px-2.5 py-1 bg-slate-200/70 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold transition cursor-pointer">
+                  Clear All
+                </button>
+              </div>
+            </div>
+
+            <!-- Groups List with Multi-Checkbox (Scrollable) -->
+            <div id="broadcast-groups-list" class="max-h-80 overflow-y-auto space-y-1.5 p-2 border border-slate-100 rounded-2xl bg-slate-50/50">
+              <div class="py-8 text-center text-slate-400 text-xs">Loading groups...</div>
+            </div>
+          </div>
+
+          <!-- ======================================================= -->
+          <!-- STEP 3: DISPATCH SETTINGS & LAUNCH BUTTON -->
+          <!-- ======================================================= -->
+          <div class="bg-white rounded-3xl p-5 border border-slate-200 shadow-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+            <div class="flex items-center gap-3">
+              <div class="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center font-bold text-lg">
+                ⏱️
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider">Delay Between Groups (Seconds)</label>
+                <div class="text-[11px] text-slate-400">Randomized anti-ban jitter pacing applied automatically.</div>
+              </div>
+              <input id="broadcast-delay-input" type="number" min="1" max="15" step="0.5" value="2.5"
+                     class="w-20 px-3 py-2 rounded-xl border border-slate-200 text-sm text-center font-bold font-mono">
+            </div>
+
+            <button id="launch-broadcast-main-btn" type="button" data-action="start-broadcast"
+                    class="px-8 py-4 bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white font-extrabold rounded-2xl shadow-xl shadow-emerald-500/25 transition transform active:scale-95 text-base flex items-center justify-center gap-2 cursor-pointer">
+              <span>🚀</span>
+              <span id="launch-broadcast-btn-text">Launch WhatsApp Broadcast (0 Groups)</span>
+            </button>
+          </div>
+
+        </div>
+
+
+        <!-- ========================================================= -->
+        <!-- PANEL 2: TEMPLATES LIBRARY -->
+        <!-- ========================================================= -->
+        <div id="panel-templates" class="tab-panel hidden space-y-6">
+          <div class="flex items-center justify-between">
+            <div>
+              <h2 class="text-xl font-extrabold text-slate-900 tracking-tight">Message Templates Library</h2>
+              <p class="text-xs text-slate-500">Reusable message templates with text, images, docs, and media attachments.</p>
+            </div>
+            <button type="button" data-action="open-create-template-modal"
+                    class="admin-only px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition shadow-md shadow-emerald-600/20 flex items-center gap-2 cursor-pointer">
+              <span>➕</span>
+              <span>Create New Template</span>
+            </button>
+          </div>
+
+          <div id="templates-cards-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+        </div>
+
+
+        <!-- ========================================================= -->
+        <!-- PANEL 3: WHATSAPP GROUPS DIRECTORY -->
+        <!-- ========================================================= -->
+        <div id="panel-groups" class="tab-panel hidden space-y-6">
+          <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div>
+              <div class="flex items-center gap-2">
+                <h2 class="text-xl font-extrabold text-slate-900 tracking-tight">WhatsApp Groups Directory</h2>
+                <span id="groups-total-count" class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-slate-100 text-slate-700">0 Groups</span>
+              </div>
+              <p class="text-xs text-slate-500">Manage, search, paste, and sync over 1000+ groups simultaneously.</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <button type="button" data-action="open-quick-paste-modal" class="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition shadow-sm flex items-center gap-1.5 cursor-pointer">
+                <span>📋</span> Quick-Paste Groups
+              </button>
+              <button type="button" data-action="open-add-group-modal" class="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer">
+                <span>➕</span> Add Group
+              </button>
+              <button type="button" data-action="open-import-groups-modal" class="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer">
+                <span>📥</span> Import File (.txt / .csv)
+              </button>
+              <button type="button" data-action="sync-groups" class="admin-only px-3 py-2 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer">
+                <span>🔄</span> Sync Live WhatsApp
+              </button>
+            </div>
+          </div>
+
+          <div class="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
+            <div class="p-3 border-b border-slate-100 flex flex-col sm:flex-row items-center justify-between gap-3">
+              <input id="groups-dir-search" type="text" placeholder="Search groups by name or JID..."
+                     class="px-3 py-2 rounded-xl border border-slate-200 text-xs w-full sm:max-w-xs focus:outline-none">
+              <select id="groups-dir-category-filter" class="px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white cursor-pointer">
+                <option value="All">All Categories</option>
+              </select>
+            </div>
+            <div class="overflow-x-auto">
+              <table class="w-full text-left text-sm">
+                <thead class="bg-slate-50 text-[11px] font-bold text-slate-500 uppercase tracking-wider border-b border-slate-200">
+                  <tr>
+                    <th class="px-4 py-3">#</th>
+                    <th class="px-4 py-3">Group Name</th>
+                    <th class="px-4 py-3">WhatsApp JID</th>
+                    <th class="px-4 py-3">Category</th>
+                    <th class="px-4 py-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="groups-table-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+
+        <!-- ========================================================= -->
+        <!-- PANEL 4: BROADCAST HISTORY & REPORTS -->
+        <!-- ========================================================= -->
+        <div id="panel-history" class="tab-panel hidden space-y-6">
+          <div class="flex items-center justify-between">
+            <div>
+              <h2 class="text-xl font-extrabold text-slate-900 tracking-tight">Broadcast History & Audit</h2>
+              <p class="text-xs text-slate-500">Historical delivery records, success rates, and CSV exports.</p>
+            </div>
+            <button type="button" data-action="refresh-history" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition cursor-pointer">
+              Refresh Records
+            </button>
+          </div>
+
+          <div class="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
+            <div class="overflow-x-auto">
+              <table class="w-full text-left text-sm">
+                <thead class="bg-slate-50 text-[11px] font-bold text-slate-500 uppercase tracking-wider border-b border-slate-200">
+                  <tr>
+                    <th class="px-4 py-3">Job ID</th>
+                    <th class="px-4 py-3">Template</th>
+                    <th class="px-4 py-3">Sender</th>
+                    <th class="px-4 py-3">Delivery Count</th>
+                    <th class="px-4 py-3">Status</th>
+                    <th class="px-4 py-3">Date</th>
+                    <th class="px-4 py-3 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody id="history-table-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+
+        <!-- ========================================================= -->
+        <!-- PANEL 5: DATABASE BACKUP (Admin Only) -->
+        <!-- ========================================================= -->
+        <div id="panel-backup" class="tab-panel hidden space-y-6">
+          <div class="flex items-center justify-between">
+            <div>
+              <h2 class="text-xl font-extrabold text-slate-900 tracking-tight">Database Backup & Disaster Recovery</h2>
+              <p class="text-xs text-slate-500">Automated SQLite WAL snapshots & compressed archives.</p>
+            </div>
+            <button type="button" data-action="create-backup"
+                    class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition shadow-sm flex items-center gap-2 cursor-pointer">
+              <span>💾</span> Create Manual Backup Now
+            </button>
+          </div>
+
+          <div class="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
+            <div class="p-4 border-b border-slate-100 bg-slate-50/50 flex items-center justify-between">
+              <div class="font-bold text-xs uppercase tracking-wider text-slate-500">Backup Archives</div>
+              <div class="text-xs text-slate-400">Automatic daily rotation active</div>
+            </div>
+            <div class="overflow-x-auto">
+              <table class="w-full text-left text-sm">
+                <thead class="bg-slate-50 text-[11px] font-bold text-slate-500 uppercase tracking-wider border-b border-slate-200">
+                  <tr>
+                    <th class="px-4 py-3">Archive Filename</th>
+                    <th class="px-4 py-3">Size</th>
+                    <th class="px-4 py-3">Created At</th>
+                    <th class="px-4 py-3 text-right">Download / Delete</th>
+                  </tr>
+                </thead>
+                <tbody id="backups-table-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+
+        <!-- ========================================================= -->
+        <!-- PANEL 6: SECURITY & AUDIT (Admin Only) -->
+        <!-- ========================================================= -->
+        <div id="panel-users" class="tab-panel hidden space-y-6">
+          <div class="flex items-center justify-between">
+            <div>
+              <h2 class="text-xl font-extrabold text-slate-900 tracking-tight">Security & User Management</h2>
+              <p class="text-xs text-slate-500">RBAC permissions, audit trail, and user provisioning.</p>
+            </div>
+            <button type="button" data-action="open-create-user-modal"
+                    class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition shadow-sm flex items-center gap-1.5 cursor-pointer">
+              <span>➕</span> Add User
+            </button>
+          </div>
+
+          <div class="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
+            <div class="p-4 border-b border-slate-100 bg-slate-50/50 font-bold text-xs uppercase tracking-wider text-slate-500">
+              System Accounts
+            </div>
+            <div class="overflow-x-auto">
+              <table class="w-full text-left text-sm">
+                <thead class="bg-slate-50 text-[11px] font-bold text-slate-500 uppercase tracking-wider border-b border-slate-200">
+                  <tr>
+                    <th class="px-4 py-3">ID</th>
+                    <th class="px-4 py-3">Display Name</th>
+                    <th class="px-4 py-3">Username</th>
+                    <th class="px-4 py-3">Role</th>
+                    <th class="px-4 py-3">Status</th>
+                    <th class="px-4 py-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="users-table-body"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
+            <div class="p-4 border-b border-slate-100 bg-slate-50/50 font-bold text-xs uppercase tracking-wider text-slate-500">
+              Security Audit Trail (OWASP Standard)
+            </div>
+            <div class="overflow-x-auto">
+              <table class="w-full text-left text-sm">
+                <thead class="bg-slate-50 text-[11px] font-bold text-slate-500 uppercase tracking-wider border-b border-slate-200">
+                  <tr>
+                    <th class="px-4 py-3">Timestamp</th>
+                    <th class="px-4 py-3">User</th>
+                    <th class="px-4 py-3">Action</th>
+                    <th class="px-4 py-3">Details</th>
+                    <th class="px-4 py-3 text-right">IP Address</th>
+                  </tr>
+                </thead>
+                <tbody id="audit-table-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+      </main>
+    </div>
+
+    <!-- Mobile Bottom Navigation Dock -->
+    <nav class="md:hidden fixed bottom-0 left-0 right-0 glass-nav border-t border-slate-200 px-2 py-2 flex justify-around items-center z-40">
+      <button type="button" data-tab="broadcast" class="mobile-nav-tab flex flex-col items-center text-xs font-semibold text-emerald-600 p-1 cursor-pointer">
+        <span class="text-lg">🚀</span>
+        <span class="text-[10px]">Dispatch</span>
+      </button>
+      <button type="button" data-tab="templates" class="mobile-nav-tab flex flex-col items-center text-xs font-semibold text-slate-400 p-1 cursor-pointer">
+        <span class="text-lg">📋</span>
+        <span class="text-[10px]">Templates</span>
+      </button>
+      <button type="button" data-tab="groups" class="mobile-nav-tab flex flex-col items-center text-xs font-semibold text-slate-400 p-1 cursor-pointer">
+        <span class="text-lg">👥</span>
+        <span class="text-[10px]">Groups</span>
+      </button>
+      <button type="button" data-tab="history" class="mobile-nav-tab flex flex-col items-center text-xs font-semibold text-slate-400 p-1 cursor-pointer">
+        <span class="text-lg">📊</span>
+        <span class="text-[10px]">History</span>
+      </button>
+      <button type="button" data-action="open-wa-modal" class="flex flex-col items-center text-xs font-semibold text-slate-400 p-1 cursor-pointer">
+        <span class="text-lg">📱</span>
+        <span class="text-[10px]">WhatsApp</span>
+      </button>
+    </nav>
+
+    <!-- Mobile Drawer -->
+    <div id="mobile-drawer" class="hidden md:hidden fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex">
+      <div class="w-64 bg-white h-full p-4 flex flex-col justify-between">
+        <div class="space-y-3">
+          <div class="flex items-center justify-between pb-3 border-b border-slate-100">
+            <span class="font-bold text-slate-800">WhatsBroadcast</span>
+            <button type="button" data-action="close-mobile-drawer" class="text-slate-400 p-1 cursor-pointer">✕</button>
+          </div>
+          <button type="button" data-tab="broadcast" class="w-full text-left py-2 font-medium text-sm text-slate-700 cursor-pointer">🚀 Broadcast</button>
+          <button type="button" data-tab="templates" class="w-full text-left py-2 font-medium text-sm text-slate-700 cursor-pointer">📋 Templates</button>
+          <button type="button" data-tab="groups" class="w-full text-left py-2 font-medium text-sm text-slate-700 cursor-pointer">👥 WhatsApp Groups</button>
+          <button type="button" data-tab="history" class="w-full text-left py-2 font-medium text-sm text-slate-700 cursor-pointer">📊 History</button>
+          <div class="admin-only pt-3 border-t border-slate-100">
+            <div class="text-[10px] font-bold text-purple-600 uppercase mb-2">Admin Tools</div>
+            <button type="button" data-tab="backup" class="w-full text-left py-2 font-medium text-sm text-slate-700 cursor-pointer">💾 Database Backup</button>
+            <button type="button" data-tab="users" class="w-full text-left py-2 font-medium text-sm text-slate-700 cursor-pointer">🛡️ Security & Users</button>
+          </div>
+        </div>
+        <button type="button" data-action="open-wa-modal" class="w-full py-2.5 bg-emerald-600 text-white rounded-xl font-bold text-xs cursor-pointer">
+          📱 WhatsApp Device Gateway
+        </button>
+      </div>
+    </div>
+
+  </div>
+
+
+  <!-- ============================================================= -->
+  <!-- MODAL: WHATSAPP CONNECTION & QR CODE -->
+  <!-- ============================================================= -->
+  <div id="wa-modal" class="hidden fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-md bg-white rounded-3xl p-6 shadow-2xl border border-slate-200">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
+        <div class="flex items-center gap-2">
+          <span class="text-xl">📱</span>
+          <h3 class="font-extrabold text-slate-900 text-base">WhatsApp Multi-Device Gateway</h3>
+        </div>
+        <button type="button" data-action="close-wa-modal" class="text-slate-400 hover:text-slate-700 text-lg cursor-pointer">✕</button>
+      </div>
+
+      <!-- Connected State -->
+      <div id="wa-connected-banner" class="hidden text-center py-6 space-y-3">
+        <div class="w-16 h-16 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center text-3xl mx-auto">✓</div>
+        <div class="font-extrabold text-slate-900 text-lg">Connected & Active</div>
+        <div class="text-xs text-slate-500">Linked Phone: <span id="wa-connected-phone" class="font-bold text-slate-800"></span></div>
+        <button type="button" data-action="wa-disconnect" class="admin-only px-4 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-xl text-xs font-bold transition cursor-pointer">
+          Disconnect Device
+        </button>
+      </div>
+
+      <div id="wa-user-readonly-note" class="hidden text-center py-6 space-y-2 text-xs text-slate-600">
+        <div class="text-2xl">🔒</div>
+        <div class="font-bold text-slate-800">WhatsApp Gateway Managed by Administrator</div>
+        <div>Contact an administrator to link, scan QR, or configure the WhatsApp Multi-Device connection.</div>
+      </div>
+
+      <!-- QR Code State (Admin only) -->
+      <div id="wa-qr-container" class="text-center py-3 space-y-4">
+        <div class="text-xs text-slate-500">
+          Open WhatsApp on your phone > <strong>Linked Devices</strong> > <strong>Link a Device</strong> and scan this QR code:
+        </div>
+        <div class="w-56 h-56 mx-auto bg-slate-50 rounded-2xl flex items-center justify-center border-2 border-dashed border-slate-200 overflow-hidden relative p-2">
+          <div id="wa-qr-loading" class="flex flex-col items-center justify-center gap-2 text-slate-500 px-3">
+            <span class="w-8 h-8 border-4 border-emerald-500 border-t-transparent rounded-full animate-spin"></span>
+            <span id="wa-qr-loading-text" class="text-xs font-semibold">Generating QR code...</span>
+          </div>
+          <img id="wa-qr-image" alt="Scan QR Code" class="hidden w-full h-full object-contain bg-white rounded-xl">
+        </div>
+        <div id="wa-qr-error" class="hidden rounded-xl p-2.5 bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold"></div>
+        <div class="flex gap-2">
+          <button id="wa-refresh-qr-btn" type="button" data-action="wa-refresh-qr" class="flex-1 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition cursor-pointer">
+            Refresh QR Code
+          </button>
+        </div>
+      </div>
+
+      <!-- Simulation Mode Toggle for Testing (Admin only) -->
+      <div class="admin-only mt-4 pt-4 border-t border-slate-100 bg-slate-50 p-3 rounded-2xl">
+        <label class="flex items-center justify-between cursor-pointer">
+          <div>
+            <div class="font-bold text-xs text-slate-800">Simulation / Testing Mode</div>
+            <div class="text-[11px] text-slate-500">Simulate broadcasting to 1000 groups without phone scan.</div>
+          </div>
+          <input id="simulation-mode-toggle" type="checkbox"
+                 class="w-5 h-5 text-emerald-600 rounded border-slate-300 focus:ring-emerald-500 cursor-pointer">
+        </label>
+      </div>
+    </div>
+  </div>
+
+
+  <!-- ============================================================= -->
+  <!-- MODAL: SAVE AS TEMPLATE (Replaces browser prompt()) -->
+  <!-- ============================================================= -->
+  <div id="save-template-modal" class="hidden fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-md bg-white rounded-3xl p-6 shadow-2xl border border-slate-200">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
+        <h3 class="font-extrabold text-slate-900 text-base">Save Message as Template</h3>
+        <button type="button" data-action="close-save-template-modal" class="text-slate-400 hover:text-slate-700 text-lg cursor-pointer">✕</button>
+      </div>
+
+      <form id="save-template-form" class="space-y-4">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">Template Name</label>
+          <input id="save-template-name-input" type="text" required placeholder="e.g. Monthly Circular Announcement"
+                 class="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/20">
+        </div>
+        <div id="save-template-summary" class="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs text-slate-600"></div>
+        <div class="pt-3 border-t border-slate-100 flex justify-end gap-2">
+          <button type="button" data-action="close-save-template-modal" class="px-4 py-2 rounded-xl text-slate-600 text-xs font-bold hover:bg-slate-100 cursor-pointer">
+            Cancel
+          </button>
+          <button type="submit" class="px-5 py-2.5 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-bold transition shadow-sm cursor-pointer">
+            Save Template
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+
+  <!-- ============================================================= -->
+  <!-- MODAL: CONFIRM ACTION (Replaces browser confirm()) -->
+  <!-- ============================================================= -->
+  <div id="confirm-action-modal" class="hidden fixed inset-0 z-[55] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-md bg-white rounded-3xl p-6 shadow-2xl border border-slate-200 space-y-4">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-100">
+        <h3 id="confirm-modal-title" class="font-extrabold text-slate-900 text-base">Confirm Action</h3>
+        <button type="button" data-action="close-confirm-modal" class="text-slate-400 hover:text-slate-700 text-lg cursor-pointer">✕</button>
+      </div>
+      <div id="confirm-modal-body" class="text-sm text-slate-600 leading-relaxed whitespace-pre-line"></div>
+      <div class="pt-3 border-t border-slate-100 flex justify-end gap-2">
+        <button type="button" data-action="close-confirm-modal" class="px-4 py-2 rounded-xl text-slate-600 text-xs font-bold hover:bg-slate-100 cursor-pointer">
+          Cancel
+        </button>
+        <button id="confirm-modal-accept-btn" type="button" data-action="accept-confirm-modal"
+                class="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition shadow-sm cursor-pointer">
+          Confirm &amp; Proceed
+        </button>
+      </div>
+    </div>
+  </div>
+
+
+  <!-- ============================================================= -->
+  <!-- MODAL: QUICK-PASTE MULTIPLE GROUPS -->
+  <!-- ============================================================= -->
+  <div id="quick-paste-groups-modal" class="hidden fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-lg bg-white rounded-3xl p-6 shadow-2xl border border-slate-200">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
+        <div class="flex items-center gap-2">
+          <span class="text-xl">📋</span>
+          <h3 class="font-extrabold text-slate-900 text-base">Paste Group Names / Find in Directory</h3>
+        </div>
+        <button type="button" data-action="close-quick-paste-modal" class="text-slate-400 hover:text-slate-700 text-lg cursor-pointer">✕</button>
+      </div>
+
+      <form id="quick-paste-form" class="space-y-4">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">Paste Group Names (One per line)</label>
+          <p class="text-[11px] text-slate-400 mb-2">Paste group names from Excel, Notepad, or WhatsApp. Existing WhatsApp groups will automatically match their live JIDs and select for broadcast.</p>
+          <textarea id="quick-paste-textarea" rows="8" required
+                    placeholder="VIP Operations Group&#10;Sales Team Alpha&#10;Marketing &amp; PR&#10;Regional Support Hub..."
+                    class="w-full px-4 py-3 rounded-2xl border border-slate-200 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-emerald-500/20"></textarea>
+        </div>
+
+        <div>
+          <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">Category Tag (for newly added groups)</label>
+          <input id="quick-paste-category" type="text" value="Pasted" placeholder="e.g. Sales, Marketing, VIP"
+                 class="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none">
+        </div>
+
+        <div class="pt-3 border-t border-slate-100 flex justify-end gap-2">
+          <button type="button" data-action="close-quick-paste-modal" class="px-4 py-2 rounded-xl text-slate-600 text-xs font-bold hover:bg-slate-100 cursor-pointer">
+            Cancel
+          </button>
+          <button type="submit" class="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition shadow-sm cursor-pointer">
+            Match &amp; Select for Broadcast
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+
+  <!-- ============================================================= -->
+  <!-- MODAL: ADD SINGLE GROUP -->
+  <!-- ============================================================= -->
+  <div id="add-group-modal" class="hidden fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-md bg-white rounded-3xl p-6 shadow-2xl border border-slate-200">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
+        <h3 class="font-extrabold text-slate-900 text-base">Add WhatsApp Group</h3>
+        <button type="button" data-action="close-add-group-modal" class="text-slate-400 hover:text-slate-700 text-lg cursor-pointer">✕</button>
+      </div>
+
+      <form id="add-group-form" class="space-y-4">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">Group Name</label>
+          <input id="add-group-name" type="text" required placeholder="e.g. Global Operations"
+                 class="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none">
+        </div>
+
+        <div>
+          <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">WhatsApp JID (Optional)</label>
+          <input id="add-group-jid" type="text" placeholder="e.g. 120363028192837492@g.us (leave empty to auto-resolve)"
+                 class="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm font-mono focus:outline-none">
+        </div>
+
+        <div>
+          <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">Category</label>
+          <input id="add-group-category" type="text" value="General" placeholder="e.g. Support, VIP, Regional"
+                 class="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none">
+        </div>
+
+        <div class="pt-3 border-t border-slate-100 flex justify-end gap-2">
+          <button type="button" data-action="close-add-group-modal" class="px-4 py-2 rounded-xl text-slate-600 text-xs font-bold hover:bg-slate-100 cursor-pointer">
+            Cancel
+          </button>
+          <button type="submit" class="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition cursor-pointer">
+            Save Group
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+
+  <!-- ============================================================= -->
+  <!-- MODAL: EDIT GROUP -->
+  <!-- ============================================================= -->
+  <div id="edit-group-modal" class="hidden fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-md bg-white rounded-3xl p-6 shadow-2xl border border-slate-200">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
+        <h3 class="font-extrabold text-slate-900 text-base">Edit WhatsApp Group</h3>
+        <button type="button" data-action="close-edit-group-modal" class="text-slate-400 hover:text-slate-700 text-lg cursor-pointer">✕</button>
+      </div>
+
+      <form id="edit-group-form" class="space-y-4">
+        <input id="edit-group-id" type="hidden">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">Group Name</label>
+          <input id="edit-group-name" type="text" required
+                 class="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none">
+        </div>
+
+        <div>
+          <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">WhatsApp JID</label>
+          <input id="edit-group-jid" type="text"
+                 class="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm font-mono focus:outline-none">
+        </div>
+
+        <div>
+          <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">Category</label>
+          <input id="edit-group-category" type="text"
+                 class="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none">
+        </div>
+
+        <div class="pt-3 border-t border-slate-100 flex justify-end gap-2">
+          <button type="button" data-action="close-edit-group-modal" class="px-4 py-2 rounded-xl text-slate-600 text-xs font-bold hover:bg-slate-100 cursor-pointer">
+            Cancel
+          </button>
+          <button type="submit" class="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition cursor-pointer">
+            Update Group
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+
+  <!-- ============================================================= -->
+  <!-- MODAL: CREATE OFFICIAL TEMPLATE -->
+  <!-- ============================================================= -->
+  <div id="create-template-modal" class="hidden fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-lg bg-white rounded-3xl p-6 shadow-2xl border border-slate-200 max-h-[90vh] overflow-y-auto">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
+        <h3 class="font-extrabold text-slate-900 text-base">Create Message Template</h3>
+        <button type="button" data-action="close-create-template-modal" class="text-slate-400 hover:text-slate-700 text-lg cursor-pointer">✕</button>
+      </div>
+
+      <form id="create-template-form" class="space-y-4">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">Template Title</label>
+          <input name="title" type="text" required placeholder="e.g. Weekly Operational Circular"
+                 class="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/20">
+        </div>
+
+        <div>
+          <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">Message Type</label>
+          <select id="new-template-type" name="messageType" required
+                  class="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm bg-white focus:outline-none cursor-pointer">
+            <option value="text">📝 Text Only</option>
+            <option value="image">🖼️ Image (with optional caption)</option>
+            <option value="document">📄 Document Attachment (PDF, Word, Excel, etc.)</option>
+            <option value="video">🎥 Video (with optional caption)</option>
+            <option value="audio">🎵 Audio / Voice Note</option>
+          </select>
+        </div>
+
+        <div id="template-file-upload-container" class="hidden">
+          <label id="file-upload-label" class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">Attach Media File</label>
+          <input id="template-file-input" name="mediaFile" type="file"
+                 class="w-full text-xs text-slate-500 file:mr-4 file:py-2.5 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-emerald-50 file:text-emerald-700 hover:file:bg-emerald-100 cursor-pointer">
+        </div>
+
+        <div>
+          <div class="flex items-center justify-between mb-1">
+            <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider">Message Content / Caption</label>
+            <div class="flex gap-1">
+              <button type="button" data-insert-target="template-content-textarea" data-insert-text="{group_name}" class="text-[10px] font-bold text-purple-700 bg-purple-50 px-1.5 py-0.5 rounded border border-purple-200 cursor-pointer">+ {group_name}</button>
+              <button type="button" data-insert-target="template-content-textarea" data-insert-text="{date}" class="text-[10px] font-bold text-purple-700 bg-purple-50 px-1.5 py-0.5 rounded border border-purple-200 cursor-pointer">+ {date}</button>
+            </div>
+          </div>
+          <textarea id="template-content-textarea" name="contentText" rows="4" placeholder="Enter message text here. Line breaks and *bold* formatting will be preserved."
+                    class="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/20 font-sans"></textarea>
+        </div>
+
+        <div class="pt-3 border-t border-slate-100 flex justify-end gap-2">
+          <button type="button" data-action="close-create-template-modal" class="px-4 py-2 rounded-xl text-slate-600 text-xs font-bold hover:bg-slate-100 cursor-pointer">
+            Cancel
+          </button>
+          <button type="submit" class="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition shadow-md shadow-emerald-600/20 cursor-pointer">
+            Save Template
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+
+  <!-- ============================================================= -->
+  <!-- MODAL: EDIT TEMPLATE -->
+  <!-- ============================================================= -->
+  <div id="edit-template-modal" class="hidden fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-lg bg-white rounded-3xl p-6 shadow-2xl border border-slate-200 max-h-[90vh] overflow-y-auto">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
+        <h3 class="font-extrabold text-slate-900 text-base">Edit Template</h3>
+        <button type="button" data-action="close-edit-template-modal" class="text-slate-400 hover:text-slate-700 text-lg cursor-pointer">✕</button>
+      </div>
+
+      <form id="edit-template-form" class="space-y-4">
+        <input id="edit-template-id" type="hidden">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">Template Title</label>
+          <input id="edit-template-title" type="text" required
+                 class="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/20">
+        </div>
+
+        <div>
+          <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">Message Type</label>
+          <select id="edit-template-type" required
+                  class="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm bg-white focus:outline-none cursor-pointer">
+            <option value="text">📝 Text Only</option>
+            <option value="image">🖼️ Image (with optional caption)</option>
+            <option value="document">📄 Document Attachment (PDF, Word, Excel, etc.)</option>
+            <option value="video">🎥 Video (with optional caption)</option>
+            <option value="audio">🎵 Audio / Voice Note</option>
+          </select>
+        </div>
+
+        <div id="edit-template-file-container" class="hidden">
+          <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">Replace Attached Media (Optional)</label>
+          <input id="edit-template-file-input" type="file"
+                 class="w-full text-xs text-slate-500 file:mr-4 file:py-2.5 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-emerald-50 file:text-emerald-700 hover:file:bg-emerald-100 cursor-pointer">
+          <div id="edit-template-current-file" class="mt-1 text-xs text-slate-400"></div>
+        </div>
+
+        <div>
+          <div class="flex items-center justify-between mb-1">
+            <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider">Message Content / Caption</label>
+            <div class="flex gap-1">
+              <button type="button" data-insert-target="edit-template-content" data-insert-text="{group_name}" class="text-[10px] font-bold text-purple-700 bg-purple-50 px-1.5 py-0.5 rounded border border-purple-200 cursor-pointer">+ {group_name}</button>
+              <button type="button" data-insert-target="edit-template-content" data-insert-text="{date}" class="text-[10px] font-bold text-purple-700 bg-purple-50 px-1.5 py-0.5 rounded border border-purple-200 cursor-pointer">+ {date}</button>
+            </div>
+          </div>
+          <textarea id="edit-template-content" rows="4"
+                    class="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/20 font-sans"></textarea>
+        </div>
+
+        <div class="pt-3 border-t border-slate-100 flex justify-end gap-2">
+          <button type="button" data-action="close-edit-template-modal" class="px-4 py-2 rounded-xl text-slate-600 text-xs font-bold hover:bg-slate-100 cursor-pointer">
+            Cancel
+          </button>
+          <button type="submit" class="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition shadow-md shadow-emerald-600/20 cursor-pointer">
+            Save Changes
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+
+  <!-- ============================================================= -->
+  <!-- MODAL: IMPORT GROUPS FILE (.txt / .csv) -->
+  <!-- ============================================================= -->
+  <div id="import-groups-modal" class="hidden fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-md bg-white rounded-3xl p-6 shadow-2xl border border-slate-200">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
+        <h3 class="font-extrabold text-slate-900 text-base">Bulk Import WhatsApp Groups</h3>
+        <button type="button" data-action="close-import-groups-modal" class="text-slate-400 hover:text-slate-700 text-lg cursor-pointer">✕</button>
+      </div>
+
+      <form id="import-groups-form" class="space-y-4">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">Upload .txt or .csv File</label>
+          <input name="groupsFile" type="file" required accept=".txt,.csv"
+                 class="w-full text-xs text-slate-500 file:mr-4 file:py-2.5 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-emerald-50 file:text-emerald-700 hover:file:bg-emerald-100 cursor-pointer">
+          <p class="text-[11px] text-slate-400 mt-1">Accepts plain text files (one group name per line) or CSV files.</p>
+        </div>
+
+        <div>
+          <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">Assign Category / Tag</label>
+          <input name="category" type="text" placeholder="e.g. Sales Team, Regional, VIP" value="Imported"
+                 class="w-full px-4 py-2 rounded-xl border border-slate-200 text-sm focus:outline-none">
+        </div>
+
+        <div class="pt-3 border-t border-slate-100 flex justify-end gap-2">
+          <button type="button" data-action="close-import-groups-modal" class="px-4 py-2 rounded-xl text-slate-600 text-xs font-bold hover:bg-slate-100 cursor-pointer">
+            Cancel
+          </button>
+          <button type="submit" class="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition cursor-pointer">
+            Import Groups
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+
+  <!-- ============================================================= -->
+  <!-- MODAL: JOB DELIVERY DETAILS -->
+  <!-- ============================================================= -->
+  <div id="job-details-modal" class="hidden fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-2xl bg-white rounded-3xl p-6 shadow-2xl border border-slate-200 max-h-[85vh] flex flex-col">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
+        <h3 id="job-details-title" class="font-extrabold text-slate-900 text-base">Broadcast Delivery Log</h3>
+        <button type="button" data-action="close-job-details-modal" class="text-slate-400 hover:text-slate-700 text-lg cursor-pointer">✕</button>
+      </div>
+
+      <div id="job-details-logs-list" class="flex-1 overflow-y-auto space-y-2 pr-1"></div>
+
+      <div class="pt-4 border-t border-slate-100 flex justify-end mt-4">
+        <button type="button" data-action="close-job-details-modal" class="px-5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer">
+          Close Report
+        </button>
+      </div>
+    </div>
+  </div>
+
+
+  <!-- ============================================================= -->
+  <!-- MODAL: CREATE USER (Admin Only) -->
+  <!-- ============================================================= -->
+  <div id="create-user-modal" class="hidden fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-md bg-white rounded-3xl p-6 shadow-2xl border border-slate-200">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
+        <h3 class="font-extrabold text-slate-900 text-base">Create User Account</h3>
+        <button type="button" data-action="close-create-user-modal" class="text-slate-400 hover:text-slate-700 text-lg cursor-pointer">✕</button>
+      </div>
+
+      <form id="create-user-form" class="space-y-4">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">Display Name</label>
+          <input id="new-user-display-name" type="text" required placeholder="e.g. John Doe"
+                 class="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none">
+        </div>
+
+        <div>
+          <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">Username</label>
+          <input id="new-user-username" type="text" required placeholder="e.g. jdoe"
+                 class="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none">
+        </div>
+
+        <div>
+          <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">Role</label>
+          <select id="new-user-role" required class="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm bg-white focus:outline-none cursor-pointer">
+            <option value="user">Normal User (Dispatcher)</option>
+            <option value="admin">Administrator (Full Access)</option>
+          </select>
+        </div>
+
+        <div>
+          <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">Password</label>
+          <input id="new-user-password" type="password" required minlength="8" placeholder="At least 8 characters"
+                 class="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none">
+        </div>
+
+        <div class="pt-3 border-t border-slate-100 flex justify-end gap-2">
+          <button type="button" data-action="close-create-user-modal" class="px-4 py-2 rounded-xl text-slate-600 text-xs font-bold hover:bg-slate-100 cursor-pointer">
+            Cancel
+          </button>
+          <button type="submit" class="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition cursor-pointer">
+            Create User
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Scripts (Versioned with cache-busting) -->
+  <script src="/js/api.js?v=1.0.9"></script>
+  <script src="/js/socket.js?v=1.0.9"></script>
+  <script src="/js/app.js?v=1.0.9"></script>
+
+  <!-- Inline Fail-Safe Direct Login Helper Functions (CSP-clean listeners) -->
+  <script>
+    (function () {
+      function escapeText(str) {
+        var div = document.createElement('div');
+        div.textContent = str == null ? '' : String(str);
+        return div.innerHTML;
+      }
+
+      function togglePasswordVisibility() {
+        var pEl = document.getElementById('login-password');
+        if (pEl) {
+          pEl.type = pEl.type === 'password' ? 'text' : 'password';
+        }
+      }
+
+      async function directLogin(username, password) {
+        var userField = document.getElementById('login-username');
+        var passField = document.getElementById('login-password');
+        var feedback = document.getElementById('login-feedback');
+        var btn = document.getElementById('login-submit-btn');
+
+        var u = username || (userField ? userField.value.trim() : '');
+        var p = password || (passField ? passField.value : '');
+
+        if (userField && username) userField.value = username;
+        if (passField && password) passField.value = password;
+
+        if (!u || !p) {
+          if (feedback) {
+            feedback.classList.remove('hidden');
+            feedback.className = 'rounded-xl p-3 text-xs font-semibold flex items-center gap-2.5 bg-amber-50 border border-amber-200 text-amber-800 transition-all';
+            feedback.innerHTML = '<span class="font-bold">⚠</span><span>Please enter both username and password.</span>';
+          }
+          return;
+        }
+
+        if (feedback) {
+          feedback.classList.remove('hidden');
+          feedback.className = 'rounded-xl p-3 text-xs font-semibold flex items-center gap-2.5 bg-blue-50 border border-blue-200 text-blue-800 transition-all shadow-sm';
+          feedback.innerHTML = '<span class="w-4 h-4 border-2 border-blue-600 border-t-transparent rounded-full animate-spin shrink-0"></span><span>Authenticating credentials with server...</span>';
+        }
+
+        if (btn) {
+          btn.disabled = true;
+          btn.innerHTML = '<span>⏳ Signing in...</span>';
+        }
+
+        try {
+          var res = await fetch('/api/auth/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ username: u, password: p })
+          });
+
+          var data = await res.json().catch(function() { return { success: false, message: 'Invalid response from server' }; });
+
+          if (!res.ok || !data.success) {
+            throw new Error(data.message || 'Invalid username or password.');
+          }
+
+          localStorage.setItem('wb_token', data.token);
+          localStorage.setItem('wb_user', JSON.stringify(data.user));
+
+          if (feedback) {
+            feedback.className = 'rounded-xl p-3 text-xs font-semibold flex items-center gap-2.5 bg-emerald-50 border border-emerald-200 text-emerald-800 transition-all shadow-sm';
+            feedback.innerHTML = '<span class="w-5 h-5 rounded-full bg-emerald-600 text-white flex items-center justify-center text-xs font-bold shrink-0">✓</span><div><div class="font-bold">Login Successful!</div><div class="text-[11px] font-normal text-emerald-700">Welcome ' + escapeText(data.user.displayName || data.user.username) + '! Opening dashboard...</div></div>';
+          }
+
+          setTimeout(function() {
+            if (window.App && typeof window.App.renderApp === 'function') {
+              window.App.state.user = data.user;
+              window.App.renderApp();
+            } else {
+              window.location.href = '/';
+            }
+          }, 300);
+
+        } catch (err) {
+          console.error('Direct Login error:', err);
+          var msg = err.message || 'Login failed.';
+          if (msg.indexOf('Failed to fetch') !== -1 || msg.indexOf('NetworkError') !== -1) {
+            msg = 'Cannot reach server. Please verify the application service is running.';
+          }
+          if (feedback) {
+            feedback.className = 'rounded-xl p-3 text-xs font-semibold flex items-center gap-2.5 bg-rose-50 border border-rose-200 text-rose-800 transition-all shadow-sm';
+            feedback.innerHTML = '<span class="w-5 h-5 rounded-full bg-rose-600 text-white flex items-center justify-center text-xs font-bold shrink-0">✕</span><div><div class="font-bold">Login Failed</div><div class="text-[11px] font-normal text-rose-700">' + escapeText(msg) + '</div></div>';
+          }
+        } finally {
+          if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = '<span>Sign In to Portal</span>';
+          }
+        }
+      }
+
+      document.addEventListener('DOMContentLoaded', function() {
+        var toggleTop = document.getElementById('btn-toggle-pass-top');
+        var toggleEye = document.getElementById('btn-toggle-pass-eye');
+        var loginForm = document.getElementById('login-form');
+
+        if (toggleTop) toggleTop.addEventListener('click', togglePasswordVisibility);
+        if (toggleEye) toggleEye.addEventListener('click', togglePasswordVisibility);
+        if (loginForm) loginForm.addEventListener('submit', function(e) {
+          e.preventDefault();
+          directLogin();
+        });
+      });
+
+      window.directLogin = directLogin;
+      window.togglePasswordVisibility = togglePasswordVisibility;
+    })();
+  </script>
+</body>
+</html>

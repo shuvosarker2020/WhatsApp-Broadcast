@@ -1,0 +1,244 @@
+const express = require('express');
+const router = express.Router();
+const fs = require('fs');
+const db = require('../db/database');
+const { requireAuth, requireAdmin } = require('../middleware/auth');
+const { broadcastLimiter } = require('../middleware/rateLimiter');
+const upload = require('../middleware/upload');
+const broadcastQueue = require('../queue/broadcastQueue');
+const { cleanText, logAuditEvent, sanitizeFilename } = require('../utils/security');
+
+// POST /api/broadcast/start: Enqueue a broadcast job
+// Strict security: User provides ONLY templateId and groupIds/groupList. No message text accepted!
+router.post('/start', requireAuth, broadcastLimiter, async (req, res) => {
+  try {
+    const { templateId, groupIds, delayMs } = req.body;
+
+    if (!templateId) {
+      return res.status(400).json({ success: false, message: 'Template ID is required.' });
+    }
+
+    if (!groupIds || !Array.isArray(groupIds) || groupIds.length === 0) {
+      return res.status(400).json({ success: false, message: 'Please select at least one WhatsApp group.' });
+    }
+
+    // Fetch the groups from DB using parameterized query
+    const placeholders = groupIds.map(() => '?').join(',');
+    const groups = db.prepare(`
+      SELECT id, group_name, group_jid
+      FROM group_contacts
+      WHERE id IN (${placeholders})
+    `).all(...groupIds);
+
+    if (groups.length === 0) {
+      return res.status(400).json({ success: false, message: 'No valid groups found for the selected IDs.' });
+    }
+
+    // Enqueue job
+    const jobState = await broadcastQueue.createJob({
+      userId: req.user.id,
+      templateId: parseInt(templateId, 10),
+      groupList: groups,
+      delayMs: delayMs ? parseInt(delayMs, 10) : undefined
+    });
+
+    logAuditEvent(
+      req.user.id,
+      req.user.username,
+      'BROADCAST_STARTED',
+      `Job #${jobState.id}: Template #${templateId} dispatched to ${groups.length} groups`,
+      req.ip
+    );
+
+    res.json({
+      success: true,
+      message: `Broadcast job #${jobState.id} queued successfully for ${groups.length} groups.`,
+      job: {
+        id: jobState.id,
+        total: jobState.total,
+        status: jobState.status,
+        templateTitle: jobState.template.title
+      }
+    });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+// POST /api/broadcast/launch-direct: Admin / Direct broadcast with custom text, images, docs, videos, or audio (ADMIN ONLY)
+router.post('/launch-direct', requireAdmin, broadcastLimiter, upload.single('mediaFile'), async (req, res) => {
+  try {
+    const { title, messageType = 'text', contentText, groupIds: rawGroupIds, delayMs } = req.body;
+
+    let groupIds = [];
+    if (typeof rawGroupIds === 'string') {
+      try { groupIds = JSON.parse(rawGroupIds); } catch (e) {
+        groupIds = rawGroupIds.split(',').map(s => parseInt(s.trim(), 10)).filter(n => !isNaN(n));
+      }
+    } else if (Array.isArray(rawGroupIds)) {
+      groupIds = rawGroupIds.map(n => parseInt(n, 10)).filter(n => !isNaN(n));
+    }
+
+    if (!groupIds || groupIds.length === 0) {
+      if (req.file) fs.unlinkSync(req.file.path);
+      return res.status(400).json({ success: false, message: 'Please select at least one WhatsApp group.' });
+    }
+
+    if (!['text', 'image', 'document', 'video', 'audio'].includes(messageType)) {
+      if (req.file) fs.unlinkSync(req.file.path);
+      return res.status(400).json({ success: false, message: 'Invalid message type.' });
+    }
+
+    let filePath = null;
+    let fileName = null;
+    let fileMime = null;
+    let fileSize = 0;
+
+    if (['image', 'document', 'video', 'audio'].includes(messageType)) {
+      if (req.file) {
+        filePath = req.file.path;
+        fileName = sanitizeFilename(req.file.originalname);
+        fileMime = req.file.mimetype;
+        fileSize = req.file.size;
+      } else if (req.body.existingTemplateId) {
+        const exist = db.prepare('SELECT file_path, file_name, file_mime, file_size FROM templates WHERE id = ?').get(parseInt(req.body.existingTemplateId, 10));
+        if (exist && exist.file_path && fs.existsSync(exist.file_path)) {
+          filePath = exist.file_path;
+          fileName = exist.file_name;
+          fileMime = exist.file_mime;
+          fileSize = exist.file_size;
+        } else {
+          return res.status(400).json({ success: false, message: `Please attach a ${messageType} file.` });
+        }
+      } else {
+        return res.status(400).json({ success: false, message: `Please attach a ${messageType} file.` });
+      }
+    } else {
+      if (!contentText || !contentText.trim()) {
+        return res.status(400).json({ success: false, message: 'Message text content cannot be empty.' });
+      }
+    }
+
+    const cleanTitle = title ? cleanText(title) : `Quick Broadcast - ${new Date().toLocaleDateString()}`;
+    const cleanContent = contentText ? cleanText(contentText) : '';
+
+    // Create ad-hoc template record for historical traceability
+    const insertTpl = db.prepare(`
+      INSERT INTO templates (
+        title, message_type, content_text, file_path, file_name, file_mime, file_size, created_by
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    const tplResult = insertTpl.run(
+      cleanTitle,
+      messageType,
+      cleanContent,
+      filePath,
+      fileName,
+      fileMime,
+      fileSize,
+      req.user.id
+    );
+
+    const templateId = tplResult.lastInsertRowid;
+
+    // Fetch targeted groups
+    const placeholders = groupIds.map(() => '?').join(',');
+    const groups = db.prepare(`
+      SELECT id, group_name, group_jid
+      FROM group_contacts
+      WHERE id IN (${placeholders})
+    `).all(...groupIds);
+
+    if (groups.length === 0) {
+      return res.status(400).json({ success: false, message: 'No valid groups found for the selected IDs.' });
+    }
+
+    // Enqueue job
+    const jobState = await broadcastQueue.createJob({
+      userId: req.user.id,
+      templateId,
+      groupList: groups,
+      delayMs: delayMs ? parseInt(delayMs, 10) : undefined
+    });
+
+    logAuditEvent(
+      req.user.id,
+      req.user.username,
+      'DIRECT_BROADCAST_STARTED',
+      `Job #${jobState.id}: Direct ${messageType} dispatched to ${groups.length} groups`,
+      req.ip
+    );
+
+    res.json({
+      success: true,
+      message: `Direct broadcast job #${jobState.id} queued successfully for ${groups.length} groups.`,
+      job: {
+        id: jobState.id,
+        total: jobState.total,
+        status: jobState.status,
+        templateTitle: jobState.template.title
+      }
+    });
+  } catch (err) {
+    if (req.file && fs.existsSync(req.file.path)) {
+      try { fs.unlinkSync(req.file.path); } catch (e) {}
+    }
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+// GET /api/broadcast/status/:jobId: Get live job status
+router.get('/status/:jobId', requireAuth, (req, res) => {
+  const jobId = parseInt(req.params.jobId, 10);
+  if (req.user.role !== 'admin') {
+    const owner = db.prepare('SELECT user_id FROM broadcast_jobs WHERE id = ?').get(jobId);
+    if (!owner) {
+      return res.status(404).json({ success: false, message: 'Job not found.' });
+    }
+    if (owner.user_id !== req.user.id) {
+      return res.status(403).json({ success: false, message: 'Permission denied to view this job.' });
+    }
+  }
+  const status = broadcastQueue.getJobStatus(jobId);
+  if (!status) {
+    return res.status(404).json({ success: false, message: 'Job not found.' });
+  }
+  res.json({ success: true, job: status });
+});
+
+// POST /api/broadcast/cancel/:jobId: Cancel a running or queued job
+router.post('/cancel/:jobId', requireAuth, (req, res) => {
+  try {
+    const jobId = parseInt(req.params.jobId, 10);
+    const isAdmin = req.user.role === 'admin';
+    const result = broadcastQueue.cancelJob(jobId, req.user.id, isAdmin);
+
+    logAuditEvent(req.user.id, req.user.username, 'BROADCAST_CANCELLED', `Cancelled job #${jobId}`, req.ip);
+
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+// GET /api/broadcast/active: Get currently running or queued jobs
+router.get('/active', requireAuth, (req, res) => {
+  const isAdmin = req.user.role === 'admin';
+  const query = `
+    SELECT j.id, j.template_title, j.message_type, j.total_groups, j.success_count, j.fail_count,
+           j.status, j.started_at, u.display_name as sender_name
+    FROM broadcast_jobs j
+    JOIN users u ON j.user_id = u.id
+    WHERE j.status IN ('queued', 'running')
+    ${isAdmin ? '' : 'AND j.user_id = ?'}
+    ORDER BY j.id DESC
+  `;
+  const activeJobs = isAdmin
+    ? db.prepare(query).all()
+    : db.prepare(query).all(req.user.id);
+
+  res.json({ success: true, activeJobs });
+});
+
+module.exports = router;
