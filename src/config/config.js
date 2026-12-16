@@ -42,6 +42,12 @@ function resolveJwtSecret() {
   }
 }
 
+function parseNonNegativeInt(raw, fallback) {
+  if (raw === undefined || raw === null || raw === '') return fallback;
+  const parsed = parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
+}
+
 function parseTrustProxy(val) {
   if (val === undefined || val === null || val === '') return nodeEnv === 'production' ? 1 : false;
   if (val === 'true') return 1;
@@ -70,8 +76,10 @@ module.exports = {
   backupDir: resolveAppPath(process.env.BACKUP_DIR, './data/backups'),
   sessionDir: resolveAppPath(process.env.SESSION_DIR, './data/wa_session'),
   maxUploadSizeBytes: (parseInt(process.env.MAX_UPLOAD_SIZE_MB, 10) || 25) * 1024 * 1024,
-  minBroadcastDelayMs: parseInt(process.env.MIN_BROADCAST_DELAY_MS, 10) || 2000,
-  maxBroadcastDelayMs: parseInt(process.env.MAX_BROADCAST_DELAY_MS, 10) || 4000,
+  minBroadcastDelayMs: parseNonNegativeInt(process.env.MIN_BROADCAST_DELAY_MS, 0),
+  maxBroadcastDelayMs: parseNonNegativeInt(process.env.MAX_BROADCAST_DELAY_MS, 4000),
+  defaultBroadcastConcurrency: Math.min(Math.max(parseInt(process.env.DEFAULT_BROADCAST_CONCURRENCY, 10) || 10, 1), 50),
+  maxBroadcastConcurrency: Math.min(Math.max(parseInt(process.env.MAX_BROADCAST_CONCURRENCY, 10) || 50, 1), 100),
   rateLimitWindowMs: parseInt(process.env.RATE_LIMIT_WINDOW_MS, 10) || 15 * 60 * 1000,
   rateLimitMax: parseInt(process.env.RATE_LIMIT_MAX, 10) || 1000,
 };

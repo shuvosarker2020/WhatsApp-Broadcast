@@ -2,6 +2,13 @@
 
 All notable changes to **WhatsBroadcast Enterprise** are tracked here and tagged in GitHub (`vX.Y.Z`).
 
+## [1.0.3] - 2026-12-16
+### Added & Optimized
+- Added **Simultaneous Multi-Group Sending (`concurrency`)** worker pool (`1`, `5`, `10`, `20`, or `50` groups at once) in `BroadcastQueue` and Step 3 UI controls (`#broadcast-concurrency-select`).
+- Fixed **`0s` Instant / No-Wait Delay** (`delayMs: 0`) across `app.js`, `broadcastRoutes.js`, `broadcastQueue.js`, and `config.js` so zero-delay sending never falls back to 2000ms or adds jitter sleep.
+- Added single-upload **Baileys Media Cache + Pre-Upload Deduplication** (`mediaCache` + `ensureMediaUploaded`) and cached `GroupMetadata` reuse (`cachedGroupMetadata`) in `baileysManager.js`, so sending images/documents/videos/audio across 1,000+ groups uploads each file once instead of per group.
+- Updated `package.json` & `README.md` `engines.node` requirement to `>=20.0.0` matching `@whiskeysockets/baileys`.
+
 ## [1.0.2] - 2026-12-14
 ### Fixed & Improved
 - Resolved `.env`, SQLite DB, uploads, backups, WhatsApp `wa_session`, and logs relative to the application root (`__dirname`) in `src/config/config.js` and `src/utils/logger.js` instead of `process.cwd()`.

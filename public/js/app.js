@@ -1498,11 +1498,16 @@ const App = {
     }
 
     const delayInput = document.getElementById('broadcast-delay-input');
-    const delaySec = delayInput ? parseFloat(delayInput.value) || 2.5 : 2.5;
-    const delayMs = delaySec * 1000;
+    const rawDelay = delayInput ? parseFloat(delayInput.value) : 0;
+    const delaySec = Number.isFinite(rawDelay) && rawDelay >= 0 ? rawDelay : 0;
+    const delayMs = Math.round(delaySec * 1000);
+
+    const concSelect = document.getElementById('broadcast-concurrency-select');
+    const concurrency = Math.min(Math.max(parseInt(concSelect?.value, 10) || 10, 1), 50);
 
     const attachmentLabel = this.state.currentAttachedFile ? `\nAttachment: ${this.state.currentAttachedFile.name}` : '';
-    const summaryText = `Title: ${title}\nType: ${messageType.toUpperCase()}${attachmentLabel}\nTarget Groups: ${selectedIds.length}\nDelay: ~${delaySec}s per group\n\nReady to dispatch?`;
+    const delayLabel = delaySec === 0 ? '0s (No Wait)' : `${delaySec}s`;
+    const summaryText = `Title: ${title}\nType: ${messageType.toUpperCase()}${attachmentLabel}\nTarget Groups: ${selectedIds.length}\nSimultaneous: ${concurrency} groups at once | Delay: ${delayLabel}\n\nReady to dispatch?`;
 
     this.openConfirmModal(
       'Launch WhatsApp Broadcast',
@@ -1518,6 +1523,7 @@ const App = {
             formData.append('contentText', contentText);
             formData.append('groupIds', JSON.stringify(selectedIds));
             formData.append('delayMs', delayMs);
+            formData.append('concurrency', concurrency);
 
             if (attachedFileObj) {
               formData.append('mediaFile', attachedFileObj);
@@ -1526,7 +1532,7 @@ const App = {
             }
             res = await API.launchDirectBroadcast(formData);
           } else {
-            res = await API.startBroadcast(this.state.selectedTemplateId, selectedIds, delayMs);
+            res = await API.startBroadcast(this.state.selectedTemplateId, selectedIds, delayMs, concurrency);
           }
 
           this.state.activeJobId = res.job.id;
@@ -1560,7 +1566,7 @@ const App = {
     document.getElementById('live-success-count').textContent = '0';
     document.getElementById('live-fail-count').textContent = '0';
     document.getElementById('live-current-group').textContent = 'Preparing queue...';
-    document.getElementById('live-logs-feed').innerHTML = `<div class="text-xs text-slate-400 py-1 font-mono">Queue started. Processing groups with anti-ban delay...</div>`;
+    document.getElementById('live-logs-feed').innerHTML = `<div class="text-xs text-slate-400 py-1 font-mono">Queue started. Dispatching across selected groups...</div>`;
 
     monitor.scrollIntoView({ behavior: 'smooth' });
   },

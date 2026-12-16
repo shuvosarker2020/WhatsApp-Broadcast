@@ -28,7 +28,7 @@ class BroadcastQueue extends EventEmitter {
   }
 
   // Create a new broadcast job and enqueue it
-  async createJob({ userId, templateId, groupList, delayMs }) {
+  async createJob({ userId, templateId, groupList, delayMs, concurrency }) {
     // 1. Fetch template strictly from DB (User CANNOT rewrite message!)
     const template = db.prepare(`
       SELECT id, title, message_type, content_text, file_path, file_name, file_mime
@@ -42,6 +42,16 @@ class BroadcastQueue extends EventEmitter {
     if (!groupList || !Array.isArray(groupList) || groupList.length === 0) {
       throw new Error('Please select at least one WhatsApp group.');
     }
+
+    const parsedDelay = typeof delayMs === 'number' ? delayMs : parseInt(delayMs, 10);
+    const resolvedDelayMs = Number.isFinite(parsedDelay) && parsedDelay >= 0
+      ? parsedDelay
+      : config.minBroadcastDelayMs;
+
+    const parsedConc = parseInt(concurrency, 10);
+    const resolvedConcurrency = Number.isFinite(parsedConc) && parsedConc >= 1
+      ? Math.min(parsedConc, config.maxBroadcastConcurrency)
+      : config.defaultBroadcastConcurrency;
 
     // 2. Insert into broadcast_jobs
     const insertJob = db.prepare(`
@@ -67,7 +77,8 @@ class BroadcastQueue extends EventEmitter {
       userId,
       template,
       groupList, // Array of { id, group_name, group_jid }
-      delayMs: delayMs || config.minBroadcastDelayMs,
+      delayMs: resolvedDelayMs,
+      concurrency: resolvedConcurrency,
       total: groupList.length,
       current: 0,
       successCount: 0,
@@ -138,116 +149,128 @@ class BroadcastQueue extends EventEmitter {
       VALUES (?, ?, ?, ?, ?, ?)
     `);
 
-    for (let i = 0; i < job.groupList.length; i++) {
-      if (job.isCancelled) {
-        job.status = 'cancelled';
-        db.prepare(`UPDATE broadcast_jobs SET status = 'cancelled', completed_at = CURRENT_TIMESTAMP WHERE id = ?`).run(job.id);
-        this.emitSocket('broadcast:cancelled', { jobId: job.id, message: 'Broadcast cancelled by user' }, job.userId);
-        logger.warn(`[BroadcastQueue] Job #${job.id} was cancelled.`);
-        return;
-      }
+    const workerCount = Math.min(Math.max(job.concurrency || 1, 1), job.groupList.length);
+    let nextIndex = 0;
+    let completedCount = 0;
 
-      const group = job.groupList[i];
-      const groupName = group.group_name || group.name || 'Unknown Group';
-      let targetJid = group.group_jid || group.jid;
+    logger.info(`[BroadcastQueue] Job #${job.id} running ${job.groupList.length} groups with concurrency=${workerCount}, delayMs=${job.delayMs}`);
 
-      job.current = i + 1;
+    const runWorker = async () => {
+      while (!job.isCancelled) {
+        const idx = nextIndex++;
+        if (idx >= job.groupList.length) return;
 
-      try {
-        // Resolve JID if missing
-        if (!targetJid || !targetJid.endsWith('@g.us')) {
-          targetJid = await baileysManager.resolveGroupJid(groupName);
+        const group = job.groupList[idx];
+        const groupName = group.group_name || group.name || 'Unknown Group';
+        let targetJid = group.group_jid || group.jid;
+        let itemStatus = 'success';
+        let itemError = null;
+
+        try {
+          // Resolve JID if missing
+          if (!targetJid || !targetJid.endsWith('@g.us')) {
+            targetJid = await baileysManager.resolveGroupJid(groupName);
+          }
+
+          if (!targetJid && !baileysManager.simulationMode) {
+            throw new Error(`Could not find group JID for "${groupName}". Make sure the phone is a member of this group.`);
+          }
+
+          // Format dynamic placeholders
+          const now = new Date();
+          const formattedDate = now.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
+          const formattedTime = now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+
+          const personalize = (text) => {
+            if (!text) return '';
+            return text
+              .replace(/\{group_name\}/gi, groupName)
+              .replace(/\{group\}/gi, groupName)
+              .replace(/\{date\}/gi, formattedDate)
+              .replace(/\{time\}/gi, formattedTime);
+          };
+
+          const personalizedContent = personalize(job.template.content_text);
+
+          // Send based on template type
+          if (job.template.message_type === 'image') {
+            await baileysManager.sendImageMessage(
+              targetJid || 'simulated@g.us',
+              job.template.file_path,
+              personalizedContent
+            );
+          } else if (job.template.message_type === 'video') {
+            await baileysManager.sendVideoMessage(
+              targetJid || 'simulated@g.us',
+              job.template.file_path,
+              personalizedContent
+            );
+          } else if (job.template.message_type === 'audio') {
+            await baileysManager.sendAudioMessage(
+              targetJid || 'simulated@g.us',
+              job.template.file_path
+            );
+          } else if (job.template.message_type === 'document') {
+            await baileysManager.sendDocumentMessage(
+              targetJid || 'simulated@g.us',
+              job.template.file_path,
+              job.template.file_name,
+              job.template.file_mime,
+              personalizedContent
+            );
+          } else {
+            // Default text
+            await baileysManager.sendTextMessage(
+              targetJid || 'simulated@g.us',
+              personalizedContent
+            );
+          }
+
+          job.successCount++;
+          insertLog.run(job.id, job.userId, groupName, targetJid || 'simulated@g.us', 'success', null);
+        } catch (sendErr) {
+          job.failCount++;
+          itemStatus = 'failed';
+          itemError = sendErr.message || 'Unknown sending failure';
+          insertLog.run(job.id, job.userId, groupName, targetJid || null, 'failed', itemError);
+          logger.error(`[BroadcastQueue] Failed sending to group ${groupName}:`, itemError);
         }
 
-        if (!targetJid && !baileysManager.simulationMode) {
-          throw new Error(`Could not find group JID for "${groupName}". Make sure the phone is a member of this group.`);
+        completedCount++;
+        job.current = completedCount;
+
+        // Update counters in database
+        updateJobProgress.run(job.successCount, job.failCount, job.id);
+
+        // Emit live progress to frontends
+        this.emitSocket('broadcast:progress', {
+          jobId: job.id,
+          current: job.current,
+          total: job.total,
+          percentage: Math.round((job.current / job.total) * 100),
+          currentGroupName: groupName,
+          successCount: job.successCount,
+          failCount: job.failCount,
+          lastStatus: itemStatus,
+          lastError: itemError
+        }, job.userId);
+
+        // Only wait when an explicit delayMs > 0 is configured
+        if (job.delayMs > 0 && nextIndex < job.groupList.length && !job.isCancelled) {
+          const jitter = Math.floor(Math.random() * Math.min(1000, job.delayMs));
+          await new Promise(resolve => setTimeout(resolve, job.delayMs + jitter));
         }
-
-        // Format dynamic placeholders
-        const now = new Date();
-        const formattedDate = now.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
-        const formattedTime = now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
-
-        const personalize = (text) => {
-          if (!text) return '';
-          return text
-            .replace(/\{group_name\}/gi, groupName)
-            .replace(/\{group\}/gi, groupName)
-            .replace(/\{date\}/gi, formattedDate)
-            .replace(/\{time\}/gi, formattedTime);
-        };
-
-        const personalizedContent = personalize(job.template.content_text);
-
-        // Send based on template type
-        if (job.template.message_type === 'image') {
-          await baileysManager.sendImageMessage(
-            targetJid || 'simulated@g.us',
-            job.template.file_path,
-            personalizedContent
-          );
-        } else if (job.template.message_type === 'video') {
-          await baileysManager.sendVideoMessage(
-            targetJid || 'simulated@g.us',
-            job.template.file_path,
-            personalizedContent
-          );
-        } else if (job.template.message_type === 'audio') {
-          await baileysManager.sendAudioMessage(
-            targetJid || 'simulated@g.us',
-            job.template.file_path
-          );
-        } else if (job.template.message_type === 'document') {
-          await baileysManager.sendDocumentMessage(
-            targetJid || 'simulated@g.us',
-            job.template.file_path,
-            job.template.file_name,
-            job.template.file_mime,
-            personalizedContent
-          );
-        } else {
-          // Default text
-          await baileysManager.sendTextMessage(
-            targetJid || 'simulated@g.us',
-            personalizedContent
-          );
-        }
-
-        job.successCount++;
-        job.lastStatus = 'success';
-        job.lastError = null;
-        insertLog.run(job.id, job.userId, groupName, targetJid || 'simulated@g.us', 'success', null);
-      } catch (sendErr) {
-        job.failCount++;
-        const errorMsg = sendErr.message || 'Unknown sending failure';
-        job.lastStatus = 'failed';
-        job.lastError = errorMsg;
-        insertLog.run(job.id, job.userId, groupName, targetJid || null, 'failed', errorMsg);
-        logger.error(`[BroadcastQueue] Failed sending to group ${groupName}:`, errorMsg);
       }
+    };
 
-      // Update counters in database
-      updateJobProgress.run(job.successCount, job.failCount, job.id);
+    await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
 
-      // Emit live progress to frontends
-      this.emitSocket('broadcast:progress', {
-        jobId: job.id,
-        current: job.current,
-        total: job.total,
-        percentage: Math.round((job.current / job.total) * 100),
-        currentGroupName: groupName,
-        successCount: job.successCount,
-        failCount: job.failCount,
-        lastStatus: job.lastStatus,
-        lastError: job.lastError
-      }, job.userId);
-
-      // Pacing delay between groups with random jitter (prevents WhatsApp ban)
-      if (i < job.groupList.length - 1 && !job.isCancelled) {
-        const jitter = Math.floor(Math.random() * 1000);
-        const delay = (job.delayMs || 2000) + jitter;
-        await new Promise(resolve => setTimeout(resolve, delay));
-      }
+    if (job.isCancelled) {
+      job.status = 'cancelled';
+      db.prepare(`UPDATE broadcast_jobs SET status = 'cancelled', completed_at = CURRENT_TIMESTAMP WHERE id = ?`).run(job.id);
+      this.emitSocket('broadcast:cancelled', { jobId: job.id, message: 'Broadcast cancelled by user' }, job.userId);
+      logger.warn(`[BroadcastQueue] Job #${job.id} was cancelled.`);
+      return;
     }
 
     // Finished

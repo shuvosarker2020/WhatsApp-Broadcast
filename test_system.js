@@ -135,8 +135,8 @@ async function runTests() {
     }
     console.log('✓ Simulation Mode activated for safe automated testing.');
 
-    // 8. Test Broadcast Queue Execution (Using Normal User Token)
-    console.log('Testing POST /api/broadcast/start (Dispatch to groups)...');
+    // 8. Test Parallel Zero-Delay Broadcast Queue Execution (Using Normal User Token)
+    console.log('Testing POST /api/broadcast/start (Parallel zero-delay dispatch to groups)...');
     const targetGroups = groupsList.json.groups.slice(0, 3).map(g => g.id);
     const templateId = templatesList.json.templates[0].id;
 
@@ -146,15 +146,16 @@ async function runTests() {
       body: JSON.stringify({
         templateId,
         groupIds: targetGroups,
-        delayMs: 200 // Faster for test suite
+        delayMs: 0,
+        concurrency: 3
       })
     });
 
-    if (!broadcastRes.ok || !broadcastRes.json.job) {
+    if (!broadcastRes.ok || !broadcastRes.json.job || broadcastRes.json.job.delayMs !== 0 || broadcastRes.json.job.concurrency !== 3) {
       throw new Error(`Broadcast start failed: ${JSON.stringify(broadcastRes.json)}`);
     }
     const jobId = broadcastRes.json.job.id;
-    console.log(`✓ Broadcast Job #${jobId} enqueued for ${targetGroups.length} groups.`);
+    console.log(`✓ Broadcast Job #${jobId} enqueued (concurrency=${broadcastRes.json.job.concurrency}, delayMs=${broadcastRes.json.job.delayMs}).`);
 
     // Wait for queue processing to finish
     console.log('Waiting for broadcast queue worker to process groups...');

@@ -8,11 +8,17 @@ const upload = require('../middleware/upload');
 const broadcastQueue = require('../queue/broadcastQueue');
 const { cleanText, logAuditEvent, sanitizeFilename } = require('../utils/security');
 
+function parseOptionalNonNegativeInt(val) {
+  if (val === undefined || val === null || val === '') return undefined;
+  const parsed = parseInt(val, 10);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
+}
+
 // POST /api/broadcast/start: Enqueue a broadcast job
 // Strict security: User provides ONLY templateId and groupIds/groupList. No message text accepted!
 router.post('/start', requireAuth, broadcastLimiter, async (req, res) => {
   try {
-    const { templateId, groupIds, delayMs } = req.body;
+    const { templateId, groupIds, delayMs, concurrency } = req.body;
 
     if (!templateId) {
       return res.status(400).json({ success: false, message: 'Template ID is required.' });
@@ -39,7 +45,8 @@ router.post('/start', requireAuth, broadcastLimiter, async (req, res) => {
       userId: req.user.id,
       templateId: parseInt(templateId, 10),
       groupList: groups,
-      delayMs: delayMs ? parseInt(delayMs, 10) : undefined
+      delayMs: parseOptionalNonNegativeInt(delayMs),
+      concurrency: parseOptionalNonNegativeInt(concurrency)
     });
 
     logAuditEvent(
@@ -57,6 +64,8 @@ router.post('/start', requireAuth, broadcastLimiter, async (req, res) => {
         id: jobState.id,
         total: jobState.total,
         status: jobState.status,
+        concurrency: jobState.concurrency,
+        delayMs: jobState.delayMs,
         templateTitle: jobState.template.title
       }
     });
@@ -68,7 +77,7 @@ router.post('/start', requireAuth, broadcastLimiter, async (req, res) => {
 // POST /api/broadcast/launch-direct: Admin / Direct broadcast with custom text, images, docs, videos, or audio (ADMIN ONLY)
 router.post('/launch-direct', requireAdmin, broadcastLimiter, upload.single('mediaFile'), async (req, res) => {
   try {
-    const { title, messageType = 'text', contentText, groupIds: rawGroupIds, delayMs } = req.body;
+    const { title, messageType = 'text', contentText, groupIds: rawGroupIds, delayMs, concurrency } = req.body;
 
     let groupIds = [];
     if (typeof rawGroupIds === 'string') {
@@ -159,7 +168,8 @@ router.post('/launch-direct', requireAdmin, broadcastLimiter, upload.single('med
       userId: req.user.id,
       templateId,
       groupList: groups,
-      delayMs: delayMs ? parseInt(delayMs, 10) : undefined
+      delayMs: parseOptionalNonNegativeInt(delayMs),
+      concurrency: parseOptionalNonNegativeInt(concurrency)
     });
 
     logAuditEvent(
@@ -177,6 +187,8 @@ router.post('/launch-direct', requireAdmin, broadcastLimiter, upload.single('med
         id: jobState.id,
         total: jobState.total,
         status: jobState.status,
+        concurrency: jobState.concurrency,
+        delayMs: jobState.delayMs,
         templateTitle: jobState.template.title
       }
     });

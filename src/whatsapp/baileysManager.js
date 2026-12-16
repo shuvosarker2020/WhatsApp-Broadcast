@@ -3,6 +3,7 @@ const {
   useMultiFileAuthState,
   DisconnectReason,
   fetchLatestBaileysVersion,
+  prepareWAMessageMedia,
   Browsers
 } = require('@whiskeysockets/baileys');
 const https = require('https');
@@ -91,6 +92,31 @@ function createBaileysLogger(onMediaError) {
   return logObj;
 }
 
+function createMediaCache(ttlMs = 10 * 60 * 1000, maxEntries = 200) {
+  const store = new Map();
+  return {
+    get(key) {
+      const entry = store.get(key);
+      if (!entry) return undefined;
+      if (Date.now() > entry.expiresAt) {
+        store.delete(key);
+        return undefined;
+      }
+      return entry.value;
+    },
+    set(key, value) {
+      if (store.size >= maxEntries && !store.has(key)) {
+        const oldestKey = store.keys().next().value;
+        if (oldestKey !== undefined) store.delete(oldestKey);
+      }
+      store.set(key, { value, expiresAt: Date.now() + ttlMs });
+    },
+    delete(key) {
+      store.delete(key);
+    }
+  };
+}
+
 class BaileysManager {
   constructor() {
     this.sock = null;
@@ -102,10 +128,99 @@ class BaileysManager {
     this.reconnectAttempts = 0;
     this.maxReconnectAttempts = 5;
     this.cachedGroups = new Map(); // jid -> { subject, id }
+    this.groupMetadataCache = new Map(); // jid -> { data, expiresAt }
+    this.mediaCache = createMediaCache();
+    this.mediaWarmPromises = new Map(); // cacheKey -> Promise
+    this.baileysLogger = null;
     this.initializingPromise = null;
     this.reconnectTimer = null;
     this.qrWaiters = new Set();
     this.isShuttingDown = false;
+  }
+
+  getCachedGroupMetadata(jid) {
+    const entry = this.groupMetadataCache.get(jid);
+    if (!entry) return undefined;
+    if (Date.now() > entry.expiresAt) {
+      this.groupMetadataCache.delete(jid);
+      return undefined;
+    }
+    return entry.data;
+  }
+
+  setCachedGroupMetadata(jid, metadata, ttlMs = 10 * 60 * 1000) {
+    if (!jid || !metadata || !Array.isArray(metadata.participants)) return;
+    if (this.groupMetadataCache.size >= 3000 && !this.groupMetadataCache.has(jid)) {
+      const oldest = this.groupMetadataCache.keys().next().value;
+      if (oldest !== undefined) this.groupMetadataCache.delete(oldest);
+    }
+    this.groupMetadataCache.set(jid, { data: metadata, expiresAt: Date.now() + ttlMs });
+  }
+
+  async ensureMediaUploaded(sock, mediaType, content) {
+    const mediaInput = content?.[mediaType];
+    if (!mediaInput || typeof mediaInput !== 'object' || !mediaInput.url) {
+      return;
+    }
+
+    const cacheKey = `${mediaType}:${mediaInput.url.toString()}`;
+    if (this.mediaCache.get(cacheKey)) {
+      return;
+    }
+
+    if (this.mediaWarmPromises.has(cacheKey)) {
+      await this.mediaWarmPromises.get(cacheKey);
+      return;
+    }
+
+    const warmPromise = (async () => {
+      const preparePayload = {
+        [mediaType]: { url: mediaInput.url }
+      };
+      if (content.mimetype) preparePayload.mimetype = content.mimetype;
+      if (content.fileName) preparePayload.fileName = content.fileName;
+      if (content.ptt !== undefined) preparePayload.ptt = content.ptt;
+
+      const maxAttempts = 2;
+      let lastErr = null;
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        this.lastMediaError = null;
+        const startedAt = Date.now();
+        try {
+          await prepareWAMessageMedia(preparePayload, {
+            upload: sock.waUploadToServer,
+            mediaCache: this.mediaCache,
+            logger: this.baileysLogger
+          });
+          return;
+        } catch (err) {
+          lastErr = err;
+          const elapsedMs = Date.now() - startedAt;
+          const msg = err?.message || '';
+          const isMediaUploadFailure = msg.includes('Media upload failed') || msg.includes('Upload timeout');
+
+          if (!isMediaUploadFailure || attempt >= maxAttempts || elapsedMs >= 15000) {
+            if (this.lastMediaError && !msg.includes(this.lastMediaError)) {
+              const enriched = new Error(`${msg || 'Media upload failed'}: ${this.lastMediaError}`);
+              enriched.cause = err;
+              throw enriched;
+            }
+            throw err;
+          }
+
+          const backoffMs = 2500 * attempt;
+          logger.warn(`[Baileys Media] Pre-upload attempt ${attempt}/${maxAttempts} failed (${this.lastMediaError || msg}); refreshing media route and retrying in ${backoffMs}ms...`);
+          await new Promise(r => setTimeout(r, backoffMs));
+          await sock.refreshMediaConn(true).catch(() => {});
+        }
+      }
+      throw lastErr;
+    })().finally(() => {
+      this.mediaWarmPromises.delete(cacheKey);
+    });
+
+    this.mediaWarmPromises.set(cacheKey, warmPromise);
+    await warmPromise;
   }
 
   setSocketIO(io) {
@@ -199,28 +314,36 @@ class BaileysManager {
         const { version } = await fetchLatestBaileysVersion().catch(() => ({ version: [2, 3000, 1015901307] }));
 
         this.lastMediaError = null;
+        this.baileysLogger = createBaileysLogger((errText) => {
+          this.lastMediaError = errText;
+        });
         const currentSock = makeWASocket({
           version,
-          logger: createBaileysLogger((errText) => {
-            this.lastMediaError = errText;
-          }),
+          logger: this.baileysLogger,
           auth: state,
           printQRInTerminal: false,
           browser: Browsers.macOS('Chrome'),
           fetchAgent: mediaHttpsAgent,
+          mediaCache: this.mediaCache,
+          cachedGroupMetadata: async (jid) => this.getCachedGroupMetadata(jid),
           connectTimeoutMs: 60000,
           defaultQueryTimeoutMs: 60000,
           keepAliveIntervalMs: 30000
         });
 
-        // Wrap media sends in a shared retry & diagnostic enricher so transient CDN hiccups recover
-        // cleanly and upstream CDN failures report the real cause instead of a generic host error.
+        // Wrap sends: pre-upload shared media once across concurrent workers + use cached group metadata
         const rawSendMessage = currentSock.sendMessage.bind(currentSock);
-        currentSock.sendMessage = async (jid, content, options) => {
-          const isMedia = Boolean(content && (content.image || content.video || content.audio || content.document));
-          if (!isMedia) {
-            return await rawSendMessage(jid, content, options);
+        currentSock.sendMessage = async (jid, content, options = {}) => {
+          const mediaType = ['image', 'video', 'audio', 'document'].find(k => Boolean(content && content[k]));
+          const sendOpts = (typeof jid === 'string' && jid.endsWith('@g.us') && this.getCachedGroupMetadata(jid))
+            ? { ...options, useCachedGroupMetadata: true }
+            : options;
+
+          if (!mediaType) {
+            return await rawSendMessage(jid, content, sendOpts);
           }
+
+          await this.ensureMediaUploaded(currentSock, mediaType, content);
 
           const maxAttempts = 2;
           let lastErr = null;
@@ -228,7 +351,7 @@ class BaileysManager {
             this.lastMediaError = null;
             const startedAt = Date.now();
             try {
-              return await rawSendMessage(jid, content, options);
+              return await rawSendMessage(jid, content, sendOpts);
             } catch (err) {
               lastErr = err;
               const elapsedMs = Date.now() - startedAt;
@@ -255,6 +378,18 @@ class BaileysManager {
         this.sock = currentSock;
 
         currentSock.ev.on('creds.update', saveCreds);
+
+        currentSock.ev.on('groups.update', (updates) => {
+          if (this.sock !== currentSock || !Array.isArray(updates)) return;
+          for (const u of updates) {
+            if (u?.id) this.groupMetadataCache.delete(u.id);
+          }
+        });
+
+        currentSock.ev.on('group-participants.update', (ev) => {
+          if (this.sock !== currentSock) return;
+          if (ev?.id) this.groupMetadataCache.delete(ev.id);
+        });
 
         currentSock.ev.on('connection.update', async (update) => {
           // Ignore stale events from replaced sockets
@@ -354,6 +489,7 @@ class BaileysManager {
         for (const g of groupList) {
           insertOrUpdate.run(g.subject, g.id);
           this.cachedGroups.set(g.id, { id: g.id, subject: g.subject });
+          this.setCachedGroupMetadata(g.id, g);
         }
       });
 
@@ -463,10 +599,9 @@ class BaileysManager {
       throw new Error(`Image file not found: ${imagePath}`);
     }
 
-    const imageBuffer = fs.readFileSync(imagePath);
     const mimeType = IMAGE_MIME_TYPES[path.extname(imagePath).toLowerCase()] || 'image/jpeg';
     return await this.sock.sendMessage(targetJid, {
-      image: imageBuffer,
+      image: { url: imagePath },
       mimetype: mimeType,
       caption: caption || undefined
     });
@@ -486,9 +621,8 @@ class BaileysManager {
       throw new Error(`Video file not found: ${videoPath}`);
     }
 
-    const videoBuffer = fs.readFileSync(videoPath);
     return await this.sock.sendMessage(targetJid, {
-      video: videoBuffer,
+      video: { url: videoPath },
       caption: caption || undefined
     });
   }
@@ -507,9 +641,8 @@ class BaileysManager {
       throw new Error(`Audio file not found: ${audioPath}`);
     }
 
-    const audioBuffer = fs.readFileSync(audioPath);
     return await this.sock.sendMessage(targetJid, {
-      audio: audioBuffer,
+      audio: { url: audioPath },
       mimetype: 'audio/mp4',
       ptt: false
     });
@@ -529,9 +662,8 @@ class BaileysManager {
       throw new Error(`Document file not found: ${docPath}`);
     }
 
-    const docBuffer = fs.readFileSync(docPath);
     return await this.sock.sendMessage(targetJid, {
-      document: docBuffer,
+      document: { url: docPath },
       mimetype: mimeType,
       fileName: originalFileName || path.basename(docPath),
       caption: caption || undefined

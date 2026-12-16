@@ -71,7 +71,7 @@ WhatsBroadcast Enterprise replaces the fragile browser automation with a native 
 ## 🛠️ Local Quick Start
 
 ### 1. Requirements
-- Node.js v18+ (tested on Node.js v24)
+- Node.js v20+ (tested on Node.js v24)
 - npm v9+
 
 ### 2. Install & Configure

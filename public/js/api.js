@@ -197,10 +197,10 @@ const API = {
   },
 
   // Broadcast Endpoints
-  async startBroadcast(templateId, groupIds, delayMs) {
+  async startBroadcast(templateId, groupIds, delayMs, concurrency) {
     return await this.request('/api/broadcast/start', {
       method: 'POST',
-      body: JSON.stringify({ templateId, groupIds, delayMs })
+      body: JSON.stringify({ templateId, groupIds, delayMs, concurrency })
     });
   },
 
