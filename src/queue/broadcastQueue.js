@@ -21,7 +21,11 @@ class BroadcastQueue extends EventEmitter {
   emitSocket(event, data, targetUserId = null) {
     if (!this.io) return;
     if (targetUserId) {
-      this.io.to('role:admin').to(`user:${targetUserId}`).emit(event, data);
+      // Strictly send live broadcast progress ONLY to the user who initiated the broadcast
+      this.io.to(`user:${targetUserId}`).emit(event, {
+        ...data,
+        senderUserId: Number(targetUserId)
+      });
     } else {
       this.io.emit(event, data);
     }

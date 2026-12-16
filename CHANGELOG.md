@@ -2,6 +2,12 @@
 
 All notable changes to **WhatsBroadcast Enterprise** are tracked here and tagged in GitHub (`vX.Y.Z`).
 
+## [1.0.5] - 2026-12-16
+### Added & Fixed
+- Added **Per-User Template, `.txt`, Image & Document Mapping** (`template_assignments` table + Admin **Map to Users** checkboxes & **`📄 Load .txt`** upload in Create / Edit / Save Template modals + card assignment badges).
+- Locked template & media endpoints (`GET /api/templates`, `GET /api/templates/:id`, `POST /api/broadcast/start`, and static `/uploads/*`) strictly to assigned users for non-admin accounts (returning `HTTP 403` on cross-user access), preventing any user from reading or sending another user's `.txt`, image, or document.
+- Enforced strict **Zero Cross-User Live Status Isolation**: scoped `GET /api/broadcast/active` and Socket.IO `broadcast:*` events (`user:<id>` rooms + client `senderUserId` check) strictly to the originating user, cleared composer/monitor DOM on logout/session expiry, and updated the Live Broadcast Monitor header (`Broadcast Completed` / `Broadcast Cancelled`) and hid **Stop Broadcast** once a job finishes.
+
 ## [1.0.4] - 2026-12-16
 ### Added & Hardened
 - Enabled **Per-User Multi-WhatsApp Sessions** (`MultiSessionBaileysManager` storing isolated sessions under `data/wa_session/user_<id>` with automatic migration of any existing legacy root session to `user_1`). 10+ concurrent users can link and dispatch through their own WhatsApp numbers simultaneously (`MAX_CONCURRENT_JOBS=25`).

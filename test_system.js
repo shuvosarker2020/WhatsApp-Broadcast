@@ -15,7 +15,8 @@ async function runTests() {
   async function request(endpoint, options = {}) {
     const url = new URL(endpoint, BASE_URL);
     const headers = options.headers || {};
-    if (options.body && !(options.body instanceof Buffer)) {
+    const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
+    if (options.body && !(options.body instanceof Buffer) && !isFormData && !headers['Content-Type']) {
       headers['Content-Type'] = 'application/json';
     }
 
@@ -245,8 +246,116 @@ async function runTests() {
     }
     console.log(`✓ Full system backup ZIP created: ${backupRes.json.backup.fileName} (${backupRes.json.backup.sizeMB} MB)`);
 
+    // 11. Test Strict Per-User Template (.txt + Image) Mapping & Zero Cross-User Status Leakage
+    console.log('Testing strict per-user .txt + image template mapping & active broadcast isolation...');
+    const createUser3Res = await request('/api/auth/users', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({
+        username: 'user3',
+        displayName: 'Confidential Operator 3',
+        password: 'User3@123456',
+        role: 'user'
+      })
+    });
+    if (!createUser3Res.ok) {
+      throw new Error(`Failed creating user3: ${JSON.stringify(createUser3Res.json)}`);
+    }
+    const user3Login = await request('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username: 'user3', password: 'User3@123456' })
+    });
+    if (!user3Login.ok || !user3Login.json.token) {
+      throw new Error(`user3 login failed: ${JSON.stringify(user3Login.json)}`);
+    }
+    const user3Token = user3Login.json.token;
+    const user3Id = user3Login.json.user.id;
+
+    // 1x1 transparent PNG bytes + sample .txt file
+    const pngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1sAAAAASUVORK5CYII=';
+    const pngBuffer = Buffer.from(pngBase64, 'base64');
+    const createMappedForm = new FormData();
+    createMappedForm.append('title', 'User 3 Secret Image & Text');
+    createMappedForm.append('messageType', 'image');
+    createMappedForm.append('contentText', '');
+    createMappedForm.append('assignedUserIds', JSON.stringify([user3Id]));
+    createMappedForm.append('textFile', new Blob(['Confidential text for User 3 only'], { type: 'text/plain' }), 'user3-note.txt');
+    createMappedForm.append('mediaFile', new Blob([pngBuffer], { type: 'image/png' }), 'user3-secret.png');
+
+    const mappedTplCreate = await request('/api/templates', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: createMappedForm
+    });
+    if (!mappedTplCreate.ok || !mappedTplCreate.json.templateId) {
+      throw new Error(`Mapped template creation failed: ${JSON.stringify(mappedTplCreate.json)}`);
+    }
+    const user3TemplateId = mappedTplCreate.json.templateId;
+
+    // user3 sees ONLY its mapped template with parsed .txt text
+    const user3Tpls = await request('/api/templates', { headers: { Authorization: `Bearer ${user3Token}` } });
+    if (!user3Tpls.ok || user3Tpls.json.templates.length !== 1 || user3Tpls.json.templates[0].id !== user3TemplateId) {
+      throw new Error(`Expected user3 to see only mapped template #${user3TemplateId}, got: ${JSON.stringify(user3Tpls.json)}`);
+    }
+    const user3Tpl = user3Tpls.json.templates[0];
+    if (user3Tpl.content_text !== 'Confidential text for User 3 only' || !user3Tpl.file_url) {
+      throw new Error(`Expected parsed .txt text and image URL on user3 template: ${JSON.stringify(user3Tpl)}`);
+    }
+
+    // user3 can fetch its own mapped media; dispatcher (user #2) MUST get 403 across all endpoints
+    const user3MediaOk = await request(user3Tpl.file_url, { headers: { Authorization: `Bearer ${user3Token}` } });
+    if (user3MediaOk.status !== 200) {
+      throw new Error(`Expected 200 for user3 own mapped image, got ${user3MediaOk.status}`);
+    }
+
+    const user2Tpls = await request('/api/templates', { headers: { Authorization: `Bearer ${userToken}` } });
+    if (user2Tpls.json.templates.some(t => t.id === user3TemplateId)) {
+      throw new Error('Security breach: dispatcher listed user3 mapped template!');
+    }
+    const crossTplDetail = await request(`/api/templates/${user3TemplateId}`, { headers: { Authorization: `Bearer ${userToken}` } });
+    if (crossTplDetail.status !== 403) {
+      throw new Error(`Expected 403 on cross-user template detail, got ${crossTplDetail.status}`);
+    }
+    const crossTplSend = await request('/api/broadcast/start', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${userToken}` },
+      body: JSON.stringify({ templateId: user3TemplateId, groupIds: targetGroups })
+    });
+    if (crossTplSend.status !== 403) {
+      throw new Error(`Expected 403 on cross-user broadcast attempt, got ${crossTplSend.status}`);
+    }
+    const crossMediaDenied = await request(user3Tpl.file_url, { headers: { Authorization: `Bearer ${userToken}` } });
+    if (crossMediaDenied.status !== 403) {
+      throw new Error(`Expected 403 on cross-user image download, got ${crossMediaDenied.status}`);
+    }
+
+    // Unmapping user3 immediately revokes user3 access to both template and file
+    const unmapForm = new FormData();
+    unmapForm.append('assignedUserIds', JSON.stringify([]));
+    const unmapRes = await request(`/api/templates/${user3TemplateId}`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: unmapForm
+    });
+    if (!unmapRes.ok) {
+      throw new Error(`Failed unmapping template: ${JSON.stringify(unmapRes.json)}`);
+    }
+    const revokedDetail = await request(`/api/templates/${user3TemplateId}`, { headers: { Authorization: `Bearer ${user3Token}` } });
+    const revokedMedia = await request(user3Tpl.file_url, { headers: { Authorization: `Bearer ${user3Token}` } });
+    if (revokedDetail.status !== 403 || revokedMedia.status !== 403) {
+      throw new Error(`Expected 403 after unmapping user3, got detail=${revokedDetail.status}, media=${revokedMedia.status}`);
+    }
+
+    // GET /api/broadcast/active must never leak another user's jobs
+    const user2Active = await request('/api/broadcast/active', { headers: { Authorization: `Bearer ${userToken}` } });
+    const user3Active = await request('/api/broadcast/active', { headers: { Authorization: `Bearer ${user3Token}` } });
+    if (!user2Active.ok || !user3Active.ok || user3Active.json.activeJobs.length !== 0) {
+      throw new Error('Unexpected active broadcast leakage for user3');
+    }
+    console.log('✓ Strict per-user .txt + image template mapping, /uploads protection & active job isolation verified.');
+
     console.log('\n=======================================================');
-    console.log('🎉 ALL 10 MULTI-SESSION & SECURITY TESTS PASSED!');
+    console.log('🎉 ALL 11 MULTI-SESSION, MAPPING & SECURITY TESTS PASSED!');
     console.log('=======================================================');
     process.exit(0);
 

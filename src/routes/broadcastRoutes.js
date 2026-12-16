@@ -24,6 +24,18 @@ router.post('/start', requireAuth, broadcastLimiter, async (req, res) => {
       return res.status(400).json({ success: false, message: 'Template ID is required.' });
     }
 
+    // Strict per-user isolation: non-admin users may ONLY send templates mapped to them by Admin
+    if (req.user.role !== 'admin') {
+      const allowed = db.prepare('SELECT 1 FROM template_assignments WHERE template_id = ? AND user_id = ?')
+        .get(parseInt(templateId, 10), req.user.id);
+      if (!allowed) {
+        return res.status(403).json({
+          success: false,
+          message: 'Access denied. You can only dispatch templates assigned to your account.'
+        });
+      }
+    }
+
     if (!groupIds || !Array.isArray(groupIds) || groupIds.length === 0) {
       return res.status(400).json({ success: false, message: 'Please select at least one WhatsApp group.' });
     }
@@ -234,21 +246,16 @@ router.post('/cancel/:jobId', requireAuth, (req, res) => {
   }
 });
 
-// GET /api/broadcast/active: Get currently running or queued jobs
+// GET /api/broadcast/active: Return ONLY this user's own active broadcasts (never leak another user's live send)
 router.get('/active', requireAuth, (req, res) => {
-  const isAdmin = req.user.role === 'admin';
-  const query = `
+  const activeJobs = db.prepare(`
     SELECT j.id, j.template_title, j.message_type, j.total_groups, j.success_count, j.fail_count,
            j.status, j.started_at, u.display_name as sender_name
     FROM broadcast_jobs j
     JOIN users u ON j.user_id = u.id
-    WHERE j.status IN ('queued', 'running')
-    ${isAdmin ? '' : 'AND j.user_id = ?'}
+    WHERE j.status IN ('queued', 'running') AND j.user_id = ?
     ORDER BY j.id DESC
-  `;
-  const activeJobs = isAdmin
-    ? db.prepare(query).all()
-    : db.prepare(query).all(req.user.id);
+  `).all(req.user.id);
 
   res.json({ success: true, activeJobs });
 });

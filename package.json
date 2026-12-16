@@ -1,6 +1,6 @@
 {
   "name": "whatsup-group-message-sender",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "description": "High-Concurrency WhatsApp Group Broadcast Management Dashboard with RBAC, Scheduled Backups, and Multi-Device Socket Engine",
   "main": "server.js",
   "repository": {

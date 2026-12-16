@@ -70,6 +70,7 @@ const App = {
     window.addEventListener('auth:expired', () => {
       this.showToast('Session expired. Please log in again.', 'warning');
       this.stopWaStatusPolling();
+      this.resetUserSessionState();
       if (window.SocketClient) SocketClient.disconnect();
       this.renderLogin();
     });
@@ -184,6 +185,17 @@ const App = {
         }
         else if (action === 'start-broadcast') { e.preventDefault(); this.launchBroadcast(); }
         else if (action === 'cancel-broadcast') { e.preventDefault(); this.cancelActiveBroadcast(); }
+        else if (action === 'select-all-tpl-users' || action === 'clear-tpl-users') {
+          e.preventDefault();
+          const targetId = actionEl.getAttribute('data-target');
+          const box = targetId ? document.getElementById(targetId) : null;
+          if (box) {
+            const checkAll = action === 'select-all-tpl-users';
+            box.querySelectorAll('input[data-tpl-user-checkbox]').forEach(cb => {
+              cb.checked = checkAll;
+            });
+          }
+        }
         else if (action === 'open-create-template-modal') { e.preventDefault(); this.openCreateTemplateModal(); }
         else if (action === 'close-create-template-modal') { e.preventDefault(); this.closeCreateTemplateModal(); }
         else if (action === 'close-edit-template-modal') { e.preventDefault(); this.closeEditTemplateModal(); }
@@ -424,6 +436,20 @@ const App = {
       editTplType.addEventListener('change', () => this.onEditMessageTypeChange());
     }
 
+    const createTxtInput = document.getElementById('create-template-txt-input');
+    if (createTxtInput) {
+      createTxtInput.addEventListener('change', (e) => {
+        this.readTxtFileIntoTextarea(e.target?.files?.[0], 'template-content-textarea');
+      });
+    }
+
+    const editTxtInput = document.getElementById('edit-template-txt-input');
+    if (editTxtInput) {
+      editTxtInput.addEventListener('change', (e) => {
+        this.readTxtFileIntoTextarea(e.target?.files?.[0], 'edit-template-content');
+      });
+    }
+
     // 5. Modal Form Submissions
     const bindSubmit = (id, handler) => {
       const form = document.getElementById(id);
@@ -522,6 +548,7 @@ const App = {
     const titleEl = document.getElementById('broadcast-subject-title');
     const textEl = document.getElementById('broadcast-message-text');
     const readonlyBanner = document.getElementById('user-readonly-banner');
+    const emptyBanner = document.getElementById('user-no-templates-banner');
 
     if (titleEl) {
       titleEl.readOnly = !isAdmin;
@@ -536,6 +563,101 @@ const App = {
     if (readonlyBanner) {
       readonlyBanner.classList.toggle('hidden', isAdmin);
     }
+    if (emptyBanner) {
+      emptyBanner.classList.toggle('hidden', isAdmin || this.state.templates.length > 0);
+    }
+  },
+
+  resetUserSessionState() {
+    this.state.templates = [];
+    this.state.selectedTemplateId = null;
+    this.state.currentAttachedFile = null;
+    this.state.groups = [];
+    this.state.groupCategories = [];
+    this.state.selectedGroupIds = new Set();
+    this.state.activeJobId = null;
+    this.state.usersList = [];
+    this.state.waSessions = [];
+
+    const monitor = document.getElementById('broadcast-live-monitor');
+    if (monitor) monitor.classList.add('hidden');
+    const feed = document.getElementById('live-logs-feed');
+    if (feed) feed.innerHTML = '';
+
+    this.clearBroadcastComposer(true);
+  },
+
+  async ensureUsersLoaded(force = false) {
+    if (this.state.user?.role !== 'admin') return [];
+    if (!force && Array.isArray(this.state.usersList) && this.state.usersList.length > 0) {
+      return this.state.usersList;
+    }
+    try {
+      const res = await API.getUsers();
+      this.state.usersList = res.users || [];
+    } catch (_) {
+      this.state.usersList = this.state.usersList || [];
+    }
+    return this.state.usersList;
+  },
+
+  renderTemplateUserMappingCheckboxes(containerId, selectedUserIds = []) {
+    const box = document.getElementById(containerId);
+    if (!box) return;
+    const selectedSet = new Set((selectedUserIds || []).map(id => Number(id)));
+    const users = Array.isArray(this.state.usersList) ? this.state.usersList : [];
+    const activeUsers = users.filter(u => u.is_active);
+    const ordered = [
+      ...activeUsers.filter(u => u.role !== 'admin'),
+      ...activeUsers.filter(u => u.role === 'admin')
+    ];
+
+    if (ordered.length === 0) {
+      box.innerHTML = `<div class="col-span-full text-slate-400 italic py-1">No active users found.</div>`;
+      return;
+    }
+
+    box.innerHTML = ordered.map(u => {
+      const checked = selectedSet.has(Number(u.id)) ? 'checked' : '';
+      const roleTag = u.role === 'admin'
+        ? '<span class="ml-1 text-[10px] font-bold px-1.5 py-0.5 rounded bg-purple-100 text-purple-700 uppercase">Admin</span>'
+        : '<span class="ml-1 text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-100 text-blue-700 uppercase">User</span>';
+      return `
+        <label class="flex items-center gap-2 p-2 rounded-lg bg-white border border-slate-200 hover:border-emerald-400 cursor-pointer transition">
+          <input type="checkbox" value="${u.id}" data-tpl-user-checkbox="true" ${checked}
+                 class="w-4 h-4 rounded accent-emerald-600 cursor-pointer shrink-0">
+          <div class="min-w-0 flex-1">
+            <div class="font-semibold text-slate-800 truncate">${escapeHtml(u.display_name || u.username)}${roleTag}</div>
+            <div class="text-[11px] text-slate-400 font-mono truncate">@${escapeHtml(u.username)}</div>
+          </div>
+        </label>
+      `;
+    }).join('');
+  },
+
+  getSelectedTemplateUserIds(containerId) {
+    const box = document.getElementById(containerId);
+    if (!box) return [];
+    return Array.from(box.querySelectorAll('input[data-tpl-user-checkbox]:checked'))
+      .map(cb => parseInt(cb.value, 10))
+      .filter(id => Number.isInteger(id) && id > 0);
+  },
+
+  readTxtFileIntoTextarea(file, textareaId) {
+    if (!file) return;
+    if (!file.name.toLowerCase().endsWith('.txt') && !file.type.startsWith('text/')) {
+      this.showToast('Please select a valid .txt file.', 'warning');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const textarea = document.getElementById(textareaId);
+      if (textarea) {
+        textarea.value = String(reader.result || '').replace(/\r\n/g, '\n');
+        this.showToast(`Loaded "${file.name}" into template message.`, 'success');
+      }
+    };
+    reader.readAsText(file);
   },
 
   renderApp() {
@@ -564,6 +686,10 @@ const App = {
     });
 
     this.applyRolePermissions();
+
+    if (this.state.user?.role === 'admin') {
+      this.ensureUsersLoaded(true);
+    }
 
     API.getWhatsAppStatus().then(res => {
       this.state.waStatus = res;
@@ -882,6 +1008,7 @@ const App = {
 
       const activeRes = await API.getActiveJobs();
       if (activeRes.activeJobs && activeRes.activeJobs.length > 0) {
+        this.state.activeJobId = activeRes.activeJobs[0].id;
         this.showActiveBroadcastCard(activeRes.activeJobs[0]);
       }
 
@@ -889,10 +1016,16 @@ const App = {
       this.updateGroupSelectionBadges();
       this.applyRolePermissions();
 
-      if (this.state.user?.role !== 'admin' && !this.state.selectedTemplateId && this.state.templates.length > 0) {
-        const select = document.getElementById('broadcast-template-select');
-        if (select) select.value = String(this.state.templates[0].id);
-        this.onTemplateDropdownChange(this.state.templates[0].id);
+      if (this.state.user?.role !== 'admin') {
+        if (this.state.templates.length > 0) {
+          const stillAssigned = this.state.templates.some(t => t.id === this.state.selectedTemplateId);
+          const targetId = stillAssigned ? this.state.selectedTemplateId : this.state.templates[0].id;
+          const select = document.getElementById('broadcast-template-select');
+          if (select) select.value = String(targetId);
+          this.onTemplateDropdownChange(targetId);
+        } else {
+          this.clearBroadcastComposer(true);
+        }
       }
     } catch (err) {
       this.showToast('Failed to load broadcast view: ' + err.message, 'error');
@@ -902,6 +1035,17 @@ const App = {
   renderTemplateSelector() {
     const select = document.getElementById('broadcast-template-select');
     if (!select) return;
+
+    const isAdmin = this.state.user?.role === 'admin';
+    const emptyBanner = document.getElementById('user-no-templates-banner');
+    if (emptyBanner) {
+      emptyBanner.classList.toggle('hidden', isAdmin || this.state.templates.length > 0);
+    }
+
+    if (!isAdmin && this.state.templates.length === 0) {
+      select.innerHTML = `<option value="">📭 No templates mapped to your account</option>`;
+      return;
+    }
 
     select.innerHTML = `<option value="">⚡ Load a Saved Template...</option>` +
       this.state.templates.map(t => {
@@ -1121,7 +1265,7 @@ const App = {
     reader.readAsText(file);
   },
 
-  openSaveTemplateModal() {
+  async openSaveTemplateModal() {
     const contentText = document.getElementById('broadcast-message-text')?.value.trim() || '';
     const messageType = this.state.broadcastMessageType || 'text';
 
@@ -1129,6 +1273,8 @@ const App = {
       this.showToast('Please enter message text or attach a file before saving as a template.', 'warning');
       return;
     }
+
+    await this.ensureUsersLoaded();
 
     const currentTitle = document.getElementById('broadcast-subject-title')?.value.trim() || 'Official Message Template';
     const nameInput = document.getElementById('save-template-name-input');
@@ -1141,6 +1287,11 @@ const App = {
         : '';
       summaryEl.textContent = `Type: ${messageType.toUpperCase()}${filePart} • ${contentText.length} characters`;
     }
+
+    const existingTpl = this.state.selectedTemplateId
+      ? this.state.templates.find(t => t.id === this.state.selectedTemplateId)
+      : null;
+    this.renderTemplateUserMappingCheckboxes('save-template-users-box', existingTpl?.assigned_user_ids || []);
 
     const modal = document.getElementById('save-template-modal');
     if (modal) modal.classList.remove('hidden');
@@ -1168,10 +1319,12 @@ const App = {
       return;
     }
 
+    const assignedUserIds = this.getSelectedTemplateUserIds('save-template-users-box');
     const formData = new FormData();
     formData.append('title', title);
     formData.append('messageType', messageType);
     formData.append('contentText', contentText);
+    formData.append('assignedUserIds', JSON.stringify(assignedUserIds));
 
     if (fileObj) {
       formData.append('mediaFile', fileObj);
@@ -1201,7 +1354,7 @@ const App = {
     }
   },
 
-  clearBroadcastComposer() {
+  clearBroadcastComposer(silent = false) {
     const textarea = document.getElementById('broadcast-message-text');
     const titleInput = document.getElementById('broadcast-subject-title');
     const templateSelect = document.getElementById('broadcast-template-select');
@@ -1213,7 +1366,7 @@ const App = {
 
     this.removeBroadcastFile();
     this.updateBroadcastLivePreview();
-    this.showToast('Composer cleared.', 'info');
+    if (!silent) this.showToast('Composer cleared.', 'info');
   },
 
   insertFormatTag(prefix, suffix) {
@@ -1577,23 +1730,50 @@ const App = {
     const monitor = document.getElementById('broadcast-live-monitor');
     if (!monitor) return;
 
+    const total = job.total_groups || 0;
+    const doneCount = (job.success_count || 0) + (job.fail_count || 0);
+    const pct = total > 0 ? Math.min(Math.round((doneCount / total) * 100), 100) : 0;
+
     monitor.classList.remove('hidden');
     document.getElementById('live-job-id').textContent = `#${job.id}`;
     document.getElementById('live-job-template').textContent = job.template_title || 'Announcement';
-    document.getElementById('live-progress-bar').style.width = '0%';
-    document.getElementById('live-progress-text').textContent = `0 / ${job.total_groups || 0} (0%)`;
-    document.getElementById('live-success-count').textContent = '0';
-    document.getElementById('live-fail-count').textContent = '0';
-    document.getElementById('live-current-group').textContent = 'Preparing queue...';
+    document.getElementById('live-progress-bar').style.width = `${pct}%`;
+    document.getElementById('live-progress-text').textContent = `${doneCount} / ${total} (${pct}%)`;
+    document.getElementById('live-success-count').textContent = String(job.success_count || 0);
+    document.getElementById('live-fail-count').textContent = String(job.fail_count || 0);
+    document.getElementById('live-current-group').textContent = doneCount > 0 ? 'Resuming live broadcast...' : 'Preparing queue...';
     document.getElementById('live-logs-feed').innerHTML = `<div class="text-xs text-slate-400 py-1 font-mono">Queue started. Dispatching across selected groups...</div>`;
+
+    const statusLabel = document.getElementById('live-job-status-label');
+    if (statusLabel) statusLabel.textContent = 'Broadcast In Progress';
+    const dot = document.getElementById('live-job-pulse-dot');
+    if (dot) dot.className = 'w-3 h-3 rounded-full bg-emerald-400 pulse-green';
+    const stopBtn = document.getElementById('live-stop-broadcast-btn');
+    if (stopBtn) stopBtn.classList.remove('hidden');
 
     monitor.scrollIntoView({ behavior: 'smooth' });
   },
 
   updateLiveBroadcastProgress(data) {
+    if (data?.senderUserId && this.state.user?.id && Number(data.senderUserId) !== Number(this.state.user.id)) {
+      return;
+    }
     const monitor = document.getElementById('broadcast-live-monitor');
     if (!monitor) return;
     monitor.classList.remove('hidden');
+
+    if (data.jobId) {
+      this.state.activeJobId = data.jobId;
+      const idBadge = document.getElementById('live-job-id');
+      if (idBadge) idBadge.textContent = `#${data.jobId}`;
+    }
+
+    const statusLabel = document.getElementById('live-job-status-label');
+    if (statusLabel) statusLabel.textContent = 'Broadcast In Progress';
+    const dot = document.getElementById('live-job-pulse-dot');
+    if (dot) dot.className = 'w-3 h-3 rounded-full bg-emerald-400 pulse-green';
+    const stopBtn = document.getElementById('live-stop-broadcast-btn');
+    if (stopBtn) stopBtn.classList.remove('hidden');
 
     document.getElementById('live-progress-bar').style.width = `${data.percentage}%`;
     document.getElementById('live-progress-text').textContent = `${data.current} / ${data.total} (${data.percentage}%)`;
@@ -1625,13 +1805,41 @@ const App = {
   },
 
   onBroadcastCompleted(data) {
+    if (data?.senderUserId && this.state.user?.id && Number(data.senderUserId) !== Number(this.state.user.id)) {
+      return;
+    }
+    this.state.activeJobId = null;
     this.showToast(`Broadcast completed! Success: ${data.successCount}, Failed: ${data.failCount}`, 'success');
+    const statusLabel = document.getElementById('live-job-status-label');
+    if (statusLabel) {
+      statusLabel.textContent = (data.failCount > 0 && data.successCount === 0)
+        ? 'Broadcast Finished (Failed)'
+        : 'Broadcast Completed';
+    }
+    const dot = document.getElementById('live-job-pulse-dot');
+    if (dot) {
+      dot.className = data.failCount > 0
+        ? 'w-3 h-3 rounded-full bg-amber-400'
+        : 'w-3 h-3 rounded-full bg-emerald-400';
+    }
+    const stopBtn = document.getElementById('live-stop-broadcast-btn');
+    if (stopBtn) stopBtn.classList.add('hidden');
     document.getElementById('live-current-group').textContent = 'All messages delivered.';
     document.getElementById('live-progress-bar').style.width = '100%';
   },
 
   onBroadcastCancelled(data) {
+    if (data?.senderUserId && this.state.user?.id && Number(data.senderUserId) !== Number(this.state.user.id)) {
+      return;
+    }
+    this.state.activeJobId = null;
     this.showToast('Broadcast cancelled: ' + (data.message || ''), 'warning');
+    const statusLabel = document.getElementById('live-job-status-label');
+    if (statusLabel) statusLabel.textContent = 'Broadcast Cancelled';
+    const dot = document.getElementById('live-job-pulse-dot');
+    if (dot) dot.className = 'w-3 h-3 rounded-full bg-amber-400';
+    const stopBtn = document.getElementById('live-stop-broadcast-btn');
+    if (stopBtn) stopBtn.classList.add('hidden');
     document.getElementById('live-current-group').textContent = 'Cancelled.';
   },
 
@@ -1682,10 +1890,15 @@ const App = {
   // -------------------------------------------------------------
   async loadTemplatesView() {
     try {
-      const res = await API.getTemplates();
+      const tasks = [API.getTemplates()];
+      if (this.state.user?.role === 'admin') {
+        tasks.push(this.ensureUsersLoaded());
+      }
+      const [res] = await Promise.all(tasks);
       this.state.templates = res.templates || [];
       this.renderTemplatesList();
       this.renderTemplateSelector();
+      this.applyRolePermissions();
     } catch (err) {
       this.showToast('Failed to load templates: ' + err.message, 'error');
     }
@@ -1699,7 +1912,8 @@ const App = {
     if (this.state.templates.length === 0) {
       container.innerHTML = `
         <div class="col-span-full py-16 text-center bg-white rounded-2xl border border-slate-200">
-          <p class="text-slate-500 font-medium text-base">No templates created yet.</p>
+          <p class="text-slate-500 font-medium text-base">${isAdmin ? 'No templates created yet.' : 'No templates mapped to your account yet.'}</p>
+          <p class="text-xs text-slate-400 mt-1">${isAdmin ? 'Create a text, .txt, image, or document template and map it to users.' : 'Ask your Administrator to upload and assign a template to your account.'}</p>
           ${isAdmin ? '<button type="button" data-action="open-create-template-modal" class="mt-3 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-sm font-semibold transition cursor-pointer">Create First Template</button>' : ''}
         </div>
       `;
@@ -1714,6 +1928,20 @@ const App = {
         video: 'bg-amber-50 text-amber-700 border-amber-200',
         audio: 'bg-rose-50 text-rose-700 border-rose-200'
       };
+
+      let mappedUsersHtml = '';
+      if (isAdmin) {
+        const assigned = Array.isArray(t.assigned_users) ? t.assigned_users : [];
+        const pills = assigned.length > 0
+          ? assigned.map(u => `<span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">${escapeHtml(u.display_name || u.username)} <span class="text-emerald-500 font-mono">@${escapeHtml(u.username)}</span></span>`).join('')
+          : `<span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">Unmapped (Admin Only)</span>`;
+        mappedUsersHtml = `
+          <div class="mb-3 pt-2 border-t border-slate-100">
+            <div class="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">Mapped Users</div>
+            <div class="flex flex-wrap gap-1">${pills}</div>
+          </div>
+        `;
+      }
 
       return `
         <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm hover:shadow transition flex flex-col justify-between">
@@ -1742,6 +1970,7 @@ const App = {
             `
                 : ''
             }
+            ${mappedUsersHtml}
           </div>
           <div class="pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
             <span>By: <strong>${escapeHtml(t.creator_name || 'Admin')}</strong></span>
@@ -1773,7 +2002,11 @@ const App = {
     }, 50);
   },
 
-  openCreateTemplateModal() {
+  async openCreateTemplateModal() {
+    await this.ensureUsersLoaded();
+    const form = document.getElementById('create-template-form');
+    if (form) form.reset();
+    this.renderTemplateUserMappingCheckboxes('create-template-users-box', []);
     const modal = document.getElementById('create-template-modal');
     if (modal) modal.classList.remove('hidden');
     this.onMessageTypeChange();
@@ -1818,6 +2051,8 @@ const App = {
     event.preventDefault();
     const form = document.getElementById('create-template-form');
     const formData = new FormData(form);
+    const assignedUserIds = this.getSelectedTemplateUserIds('create-template-users-box');
+    formData.set('assignedUserIds', JSON.stringify(assignedUserIds));
 
     try {
       const res = await API.createTemplate(formData);
@@ -1830,20 +2065,25 @@ const App = {
     }
   },
 
-  openEditTemplateModal(id) {
+  async openEditTemplateModal(id) {
     const template = this.state.templates.find(t => t.id === id);
     if (!template) return;
+
+    await this.ensureUsersLoaded();
 
     document.getElementById('edit-template-id').value = template.id;
     document.getElementById('edit-template-title').value = template.title;
     document.getElementById('edit-template-type').value = template.message_type;
     document.getElementById('edit-template-content').value = template.content_text || '';
+    const editTxtInput = document.getElementById('edit-template-txt-input');
+    if (editTxtInput) editTxtInput.value = '';
 
     const currentFileDiv = document.getElementById('edit-template-current-file');
     if (currentFileDiv) {
       currentFileDiv.textContent = template.file_name ? `Current file: ${template.file_name}` : 'No file attached';
     }
 
+    this.renderTemplateUserMappingCheckboxes('edit-template-users-box', template.assigned_user_ids || []);
     this.onEditMessageTypeChange();
     const modal = document.getElementById('edit-template-modal');
     if (modal) modal.classList.remove('hidden');
@@ -1879,14 +2119,20 @@ const App = {
     const messageType = document.getElementById('edit-template-type').value;
     const contentText = document.getElementById('edit-template-content').value;
     const fileInput = document.getElementById('edit-template-file-input');
+    const txtInput = document.getElementById('edit-template-txt-input');
+    const assignedUserIds = this.getSelectedTemplateUserIds('edit-template-users-box');
 
     const formData = new FormData();
     formData.append('title', title);
     formData.append('messageType', messageType);
     formData.append('contentText', contentText);
+    formData.append('assignedUserIds', JSON.stringify(assignedUserIds));
 
     if (fileInput && fileInput.files && fileInput.files[0]) {
       formData.append('mediaFile', fileInput.files[0]);
+    }
+    if (txtInput && txtInput.files && txtInput.files[0]) {
+      formData.append('textFile', txtInput.files[0]);
     }
 
     try {
@@ -2584,6 +2830,7 @@ const App = {
 
   async handleLogout() {
     this.stopWaStatusPolling();
+    this.resetUserSessionState();
     if (window.SocketClient) SocketClient.disconnect();
     await API.logout();
     this.state.user = null;

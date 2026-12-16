@@ -108,8 +108,26 @@ app.use(express.static(path.join(__dirname, 'public'), {
   }
 }));
 
-// Require authentication before serving uploaded attachments
-app.use('/uploads', requireAuth, express.static(config.uploadDir, {
+// Require authentication + strict per-user template assignment before serving uploaded media
+app.use('/uploads', requireAuth, (req, res, next) => {
+  if (req.user.role === 'admin') return next();
+  const requestedName = path.basename(req.path || '');
+  if (!requestedName || requestedName === '.' || requestedName === '..') {
+    return res.status(403).json({ success: false, message: 'Access denied.' });
+  }
+  const assignedFiles = db.prepare(`
+    SELECT t.file_path
+    FROM templates t
+    JOIN template_assignments ta ON t.id = ta.template_id
+    WHERE ta.user_id = ? AND t.file_path IS NOT NULL
+  `).all(req.user.id);
+
+  const hasAccess = assignedFiles.some(row => path.basename(row.file_path) === requestedName);
+  if (!hasAccess) {
+    return res.status(403).json({ success: false, message: 'Access denied. File is not assigned to your account.' });
+  }
+  next();
+}, express.static(config.uploadDir, {
   setHeaders: (res) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Content-Disposition', 'inline');
