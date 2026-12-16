@@ -81,7 +81,8 @@ async function runTests() {
       throw new Error(`User login failed: ${JSON.stringify(userLogin.json)}`);
     }
     const userToken = userLogin.json.token;
-    console.log('✓ Normal user login successful. Role:', userLogin.json.user.role);
+    const normalUserId = userLogin.json.user.id;
+    console.log('✓ Normal user login successful. Role:', userLogin.json.user.role, 'ID:', normalUserId);
 
     // 4. Test RBAC: Normal User tries to access Admin-only endpoints (MUST BE BLOCKED 403)
     console.log('Testing RBAC: Normal user attempting Admin-only endpoints...');
@@ -90,7 +91,11 @@ async function runTests() {
       { path: '/api/templates', method: 'POST', body: JSON.stringify({ title: 'Hack', messageType: 'text', contentText: 'x' }) },
       { path: '/api/broadcast/launch-direct', method: 'POST', body: JSON.stringify({ title: 'Hack', messageType: 'text', contentText: 'x', groupIds: [1] }) },
       { path: '/api/whatsapp/simulation', method: 'POST', body: JSON.stringify({ enabled: true }) },
-      { path: '/api/whatsapp/connect', method: 'POST', body: JSON.stringify({}) }
+      { path: '/api/whatsapp/disconnect', method: 'POST', body: JSON.stringify({}) },
+      { path: '/api/whatsapp/sessions', method: 'GET' },
+      { path: '/api/whatsapp/sessions/1/disconnect', method: 'POST' },
+      { path: '/api/history/jobs', method: 'GET' },
+      { path: '/api/history/jobs/1/logs', method: 'GET' }
     ]) {
       const forbiddenTest = await request(check.path, {
         method: check.method,
@@ -101,9 +106,9 @@ async function runTests() {
         throw new Error(`RBAC failure on ${check.method} ${check.path}: expected 403, got ${forbiddenTest.status}`);
       }
     }
-    console.log('✓ RBAC correctly blocked normal user from Admin backups, templates, direct launch, and gateway controls (HTTP 403).');
+    console.log('✓ RBAC correctly blocked normal user from history, session monitor/disconnect, backups, templates, and direct launch (HTTP 403).');
 
-    // 5. Test Templates List (Normal User can view)
+    // 5. Test Templates List (Normal User can view read-only approved templates)
     console.log('Testing GET /api/templates...');
     const templatesList = await request('/api/templates', {
       headers: { Authorization: `Bearer ${userToken}` }
@@ -113,31 +118,67 @@ async function runTests() {
     }
     console.log(`✓ Templates retrieved. Count: ${templatesList.json.templates.length}`);
 
-    // 6. Test Groups List
-    console.log('Testing GET /api/groups...');
-    const groupsList = await request('/api/groups', {
-      headers: { Authorization: `Bearer ${userToken}` }
-    });
-    if (!groupsList.ok || !Array.isArray(groupsList.json.groups)) {
-      throw new Error(`Groups fetch failed: ${JSON.stringify(groupsList.json)}`);
+    // 6. Test Per-User Groups Isolation
+    console.log('Testing per-user groups isolation (Admin vs Normal User)...');
+    const adminGroupsRes = await request('/api/groups', { headers: { Authorization: `Bearer ${adminToken}` } });
+    const initialUserGroups = await request('/api/groups', { headers: { Authorization: `Bearer ${userToken}` } });
+    if (!adminGroupsRes.ok || adminGroupsRes.json.groups.length !== 10 || initialUserGroups.json.groups.length !== 0) {
+      throw new Error(`Expected 10 admin groups and 0 normal user groups initially, got admin=${adminGroupsRes.json.groups?.length}, user=${initialUserGroups.json.groups?.length}`);
     }
-    console.log(`✓ Groups retrieved. Count: ${groupsList.json.groups.length}`);
 
-    // 7. Test WhatsApp Simulation Mode Toggle
-    console.log('Testing WhatsApp Simulation Mode Toggle...');
+    // Normal user adds 3 own groups via quick-paste
+    const pasteRes = await request('/api/groups/quick-paste', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${userToken}` },
+      body: JSON.stringify({ text: 'User2 Group A\nUser2 Group B\nUser2 Group C', category: 'UserOwn' })
+    });
+    if (!pasteRes.ok || pasteRes.json.groupIds?.length !== 3) {
+      throw new Error(`Quick-paste failed: ${JSON.stringify(pasteRes.json)}`);
+    }
+
+    const userGroupsRes = await request('/api/groups', { headers: { Authorization: `Bearer ${userToken}` } });
+    const adminGroupsAfter = await request('/api/groups', { headers: { Authorization: `Bearer ${adminToken}` } });
+    if (userGroupsRes.json.groups.length !== 3 || adminGroupsAfter.json.groups.length !== 10) {
+      throw new Error('Group isolation failed between users.');
+    }
+
+    // Normal user must NOT be able to target Admin's group IDs
+    const crossGroupAttempt = await request('/api/broadcast/start', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${userToken}` },
+      body: JSON.stringify({ templateId: templatesList.json.templates[0].id, groupIds: [adminGroupsRes.json.groups[0].id] })
+    });
+    if (crossGroupAttempt.status !== 400) {
+      throw new Error(`Expected 400 when targeting another user group ID, got ${crossGroupAttempt.status}`);
+    }
+    console.log('✓ Groups isolated strictly per user (normal user cannot see or target another user groups).');
+
+    // 7. Test Per-User WhatsApp Simulation Mode & Admin All-Sessions Overview
+    console.log('Testing per-user Simulation Mode & Admin GET /api/whatsapp/sessions...');
     const simRes = await request('/api/whatsapp/simulation', {
       method: 'POST',
       headers: { Authorization: `Bearer ${adminToken}` },
-      body: JSON.stringify({ enabled: true })
+      body: JSON.stringify({ enabled: true, userId: normalUserId })
     });
-    if (!simRes.ok || simRes.json.simulationMode !== true) {
+    if (!simRes.ok || simRes.json.simulationMode !== true || simRes.json.userId !== normalUserId) {
       throw new Error(`Simulation mode toggle failed: ${JSON.stringify(simRes.json)}`);
     }
-    console.log('✓ Simulation Mode activated for safe automated testing.');
+    const allSessionsRes = await request('/api/whatsapp/sessions', {
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    if (!allSessionsRes.ok || !Array.isArray(allSessionsRes.json.sessions) || allSessionsRes.json.sessions.length < 2) {
+      throw new Error(`Admin sessions list failed: ${JSON.stringify(allSessionsRes.json)}`);
+    }
+    const adminSess = allSessionsRes.json.sessions.find(s => s.userId === 1);
+    const userSess = allSessionsRes.json.sessions.find(s => s.userId === normalUserId);
+    if (adminSess?.simulationMode !== false || userSess?.simulationMode !== true) {
+      throw new Error('Per-user session state isolation failed in admin sessions overview.');
+    }
+    console.log('✓ Multi-user WhatsApp session isolation & Admin sessions overview verified.');
 
     // 8. Test Parallel Zero-Delay Broadcast Queue Execution (Using Normal User Token)
-    console.log('Testing POST /api/broadcast/start (Parallel zero-delay dispatch to groups)...');
-    const targetGroups = groupsList.json.groups.slice(0, 3).map(g => g.id);
+    console.log('Testing POST /api/broadcast/start (Parallel zero-delay dispatch to own groups)...');
+    const targetGroups = userGroupsRes.json.groups.map(g => g.id);
     const templateId = templatesList.json.templates[0].id;
 
     const broadcastRes = await request('/api/broadcast/start', {
@@ -176,15 +217,22 @@ async function runTests() {
       console.warn('Job is still in progress (normal for long batches).');
     }
 
-    // 9. Test History & Itemized Logs
-    console.log(`Testing GET /api/history/jobs/${jobId}/logs...`);
+    // 9. Test History & Itemized Logs (Admin Only!) & Admin Force Session Disconnect
+    console.log(`Testing GET /api/history/jobs/${jobId}/logs (Admin only) & Admin session disconnect...`);
     const logsRes = await request(`/api/history/jobs/${jobId}/logs`, {
-      headers: { Authorization: `Bearer ${userToken}` }
+      headers: { Authorization: `Bearer ${adminToken}` }
     });
-    if (!logsRes.ok || !Array.isArray(logsRes.json.logs)) {
-      throw new Error(`History logs failed: ${JSON.stringify(logsRes.json)}`);
+    if (!logsRes.ok || !Array.isArray(logsRes.json.logs) || logsRes.json.logs.length !== 3) {
+      throw new Error(`Admin history logs failed: ${JSON.stringify(logsRes.json)}`);
     }
-    console.log(`✓ Itemized delivery logs retrieved. Log count: ${logsRes.json.logs.length}`);
+    const adminDiscRes = await request(`/api/whatsapp/sessions/${normalUserId}/disconnect`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    if (!adminDiscRes.ok) {
+      throw new Error(`Admin disconnect user session failed: ${JSON.stringify(adminDiscRes.json)}`);
+    }
+    console.log(`✓ Admin retrieved 3 itemized logs & verified force-disconnect of User #${normalUserId} session.`);
 
     // 10. Test Database Backup Creation (Admin Only)
     console.log('Testing POST /api/backup (Creating full system ZIP backup)...');
@@ -198,7 +246,7 @@ async function runTests() {
     console.log(`✓ Full system backup ZIP created: ${backupRes.json.backup.fileName} (${backupRes.json.backup.sizeMB} MB)`);
 
     console.log('\n=======================================================');
-    console.log('🎉 ALL 10 TEST SUITES PASSED WITH 100% SUCCESS!');
+    console.log('🎉 ALL 10 MULTI-SESSION & SECURITY TESTS PASSED!');
     console.log('=======================================================');
     process.exit(0);
 

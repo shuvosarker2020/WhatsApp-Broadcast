@@ -1,15 +1,15 @@
 const express = require('express');
 const router = express.Router();
 const db = require('../db/database');
-const { requireAuth, requireAdmin } = require('../middleware/auth');
+const { requireAdmin } = require('../middleware/auth');
 
-// GET /api/history/jobs: List broadcast jobs
-router.get('/jobs', requireAuth, (req, res) => {
-  const { status, limit = 20, offset = 0 } = req.query;
-  const isAdmin = req.user.role === 'admin';
+// All historical information is strictly restricted to Administrators ONLY
+// GET /api/history/jobs: List broadcast jobs (ADMIN ONLY)
+router.get('/jobs', requireAdmin, (req, res) => {
+  const { status, limit = 50, offset = 0 } = req.query;
 
   let query = `
-    SELECT j.id, j.template_id, j.template_title, j.message_type, j.total_groups,
+    SELECT j.id, j.template_id, j.template_title, j.message_type, j.sender_phone, j.total_groups,
            j.success_count, j.fail_count, j.status, j.started_at, j.completed_at,
            u.display_name as sender_name, u.username as sender_username
     FROM broadcast_jobs j
@@ -17,12 +17,6 @@ router.get('/jobs', requireAuth, (req, res) => {
     WHERE 1=1
   `;
   const params = [];
-
-  // Normal users only see their own history; admins see all
-  if (!isAdmin) {
-    query += ' AND j.user_id = ?';
-    params.push(req.user.id);
-  }
 
   if (status && status !== 'All') {
     query += ' AND j.status = ?';
@@ -34,13 +28,8 @@ router.get('/jobs', requireAuth, (req, res) => {
 
   const jobs = db.prepare(query).all(...params);
 
-  // Total count for pagination
   let countQuery = 'SELECT COUNT(*) as total FROM broadcast_jobs j WHERE 1=1';
   const countParams = [];
-  if (!isAdmin) {
-    countQuery += ' AND j.user_id = ?';
-    countParams.push(req.user.id);
-  }
   if (status && status !== 'All') {
     countQuery += ' AND j.status = ?';
     countParams.push(status);
@@ -50,19 +39,13 @@ router.get('/jobs', requireAuth, (req, res) => {
   res.json({ success: true, total, jobs });
 });
 
-// GET /api/history/jobs/:id/logs: Itemized group delivery logs for a specific job
-router.get('/jobs/:id/logs', requireAuth, (req, res) => {
+// GET /api/history/jobs/:id/logs: Itemized group delivery logs for a specific job (ADMIN ONLY)
+router.get('/jobs/:id/logs', requireAdmin, (req, res) => {
   const jobId = parseInt(req.params.id, 10);
-  const isAdmin = req.user.role === 'admin';
 
-  // Verify ownership if not admin
   const job = db.prepare('SELECT id, user_id, template_title FROM broadcast_jobs WHERE id = ?').get(jobId);
   if (!job) {
     return res.status(404).json({ success: false, message: 'Job not found.' });
-  }
-
-  if (!isAdmin && job.user_id !== req.user.id) {
-    return res.status(403).json({ success: false, message: 'Permission denied to view this job log.' });
   }
 
   const logs = db.prepare(`
@@ -91,19 +74,17 @@ router.get('/audit', requireAdmin, (req, res) => {
   res.json({ success: true, total, logs });
 });
 
-// GET /api/history/export/:jobId: Download CSV report of a broadcast
-router.get('/export/:jobId', requireAuth, (req, res) => {
+// GET /api/history/export/:jobId: Download CSV report of a broadcast (ADMIN ONLY)
+router.get('/export/:jobId', requireAdmin, (req, res) => {
   const jobId = parseInt(req.params.jobId, 10);
-  const isAdmin = req.user.role === 'admin';
 
   const job = db.prepare('SELECT * FROM broadcast_jobs WHERE id = ?').get(jobId);
-  if (!job || (!isAdmin && job.user_id !== req.user.id)) {
-    return res.status(404).json({ success: false, message: 'Job not found or access denied.' });
+  if (!job) {
+    return res.status(404).json({ success: false, message: 'Job not found.' });
   }
 
   const logs = db.prepare('SELECT group_name, group_jid, status, error_message, sent_at FROM broadcast_logs WHERE job_id = ? ORDER BY id ASC').all(jobId);
 
-  // Build CSV
   let csv = 'Group Name,WhatsApp JID,Delivery Status,Error Details,Timestamp\n';
   for (const log of logs) {
     const safeName = `"${(log.group_name || '').replace(/"/g, '""')}"`;

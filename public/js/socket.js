@@ -46,6 +46,11 @@ const SocketClient = {
       window.dispatchEvent(new CustomEvent('wa:status-change', { detail: data }));
     });
 
+    // Admin-only Multi-User Sessions Overview Update
+    this.socket.on('wa:sessions', (data) => {
+      window.dispatchEvent(new CustomEvent('wa:sessions-change', { detail: data }));
+    });
+
     // Broadcast Queue Events
     this.socket.on('broadcast:queued', (data) => {
       window.dispatchEvent(new CustomEvent('broadcast:queued', { detail: data }));

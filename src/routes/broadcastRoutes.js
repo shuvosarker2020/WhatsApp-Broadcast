@@ -28,13 +28,13 @@ router.post('/start', requireAuth, broadcastLimiter, async (req, res) => {
       return res.status(400).json({ success: false, message: 'Please select at least one WhatsApp group.' });
     }
 
-    // Fetch the groups from DB using parameterized query
+    // Fetch strictly this user's own groups from DB using parameterized query
     const placeholders = groupIds.map(() => '?').join(',');
     const groups = db.prepare(`
       SELECT id, group_name, group_jid
       FROM group_contacts
-      WHERE id IN (${placeholders})
-    `).all(...groupIds);
+      WHERE user_id = ? AND id IN (${placeholders})
+    `).all(req.user.id, ...groupIds);
 
     if (groups.length === 0) {
       return res.status(400).json({ success: false, message: 'No valid groups found for the selected IDs.' });
@@ -151,13 +151,13 @@ router.post('/launch-direct', requireAdmin, broadcastLimiter, upload.single('med
 
     const templateId = tplResult.lastInsertRowid;
 
-    // Fetch targeted groups
+    // Fetch targeted groups owned by this admin user
     const placeholders = groupIds.map(() => '?').join(',');
     const groups = db.prepare(`
       SELECT id, group_name, group_jid
       FROM group_contacts
-      WHERE id IN (${placeholders})
-    `).all(...groupIds);
+      WHERE user_id = ? AND id IN (${placeholders})
+    `).all(req.user.id, ...groupIds);
 
     if (groups.length === 0) {
       return res.status(400).json({ success: false, message: 'No valid groups found for the selected IDs.' });

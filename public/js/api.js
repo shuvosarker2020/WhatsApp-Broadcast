@@ -277,8 +277,19 @@ const API = {
     });
   },
 
-  async disconnectWhatsApp() {
+  async disconnectWhatsApp(userId = null) {
     return await this.request('/api/whatsapp/disconnect', {
+      method: 'POST',
+      body: JSON.stringify(userId ? { userId } : {})
+    });
+  },
+
+  async getAllWhatsAppSessions() {
+    return await this.request('/api/whatsapp/sessions');
+  },
+
+  async adminDisconnectSession(userId) {
+    return await this.request(`/api/whatsapp/sessions/${userId}/disconnect`, {
       method: 'POST'
     });
   },

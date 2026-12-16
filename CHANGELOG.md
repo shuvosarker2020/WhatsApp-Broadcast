@@ -2,6 +2,15 @@
 
 All notable changes to **WhatsBroadcast Enterprise** are tracked here and tagged in GitHub (`vX.Y.Z`).
 
+## [1.0.4] - 2026-12-16
+### Added & Hardened
+- Enabled **Per-User Multi-WhatsApp Sessions** (`MultiSessionBaileysManager` storing isolated sessions under `data/wa_session/user_<id>` with automatic migration of any existing legacy root session to `user_1`). 10+ concurrent users can link and dispatch through their own WhatsApp numbers simultaneously (`MAX_CONCURRENT_JOBS=25`).
+- Scoped `group_contacts` per `user_id` (`UNIQUE(user_id, group_jid)` with automatic non-destructive migration) and isolated all group/broadcast routes (`groupRoutes.js`, `broadcastRoutes.js`, `broadcastQueue.js`) so users only view, sync, and message their own WhatsApp groups.
+- Enforced strict **Session & History Privacy**:
+  - Locked all `/api/history/*` routes and **History & Reports** UI strictly to Administrators (`requireAdmin`).
+  - Users can scan QR to link their own WhatsApp number (`POST /api/whatsapp/connect`) without seeing phone numbers or any other user's WhatsApp session.
+  - Added Admin-only **Live WhatsApp Sessions Monitor** (`GET /api/whatsapp/sessions` and `POST /api/whatsapp/sessions/:userId/disconnect`, plus live `wa:sessions` Socket.IO updates in Security & User Management) so only Administrators can check all session statuses and force-disconnect any user's WhatsApp session.
+
 ## [1.0.3] - 2026-12-16
 ### Added & Optimized
 - Added **Simultaneous Multi-Group Sending (`concurrency`)** worker pool (`1`, `5`, `10`, `20`, or `50` groups at once) in `BroadcastQueue` and Step 3 UI controls (`#broadcast-concurrency-select`).

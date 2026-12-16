@@ -15,9 +15,10 @@ const db = new Database(config.dbPath, {
   // verbose: config.nodeEnv === 'development' ? console.log : null
 });
 
-// Enable WAL mode for high concurrency (handles 100+ concurrent users without locks)
+// Enable WAL mode and busy timeout for high concurrency (10+ multi-WhatsApp users)
 db.pragma('journal_mode = WAL');
 db.pragma('synchronous = NORMAL');
+db.pragma('busy_timeout = 5000');
 db.pragma('foreign_keys = ON');
 
 function initializeDatabase() {
@@ -51,16 +52,19 @@ function initializeDatabase() {
       FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE CASCADE
     );
 
-    -- WhatsApp Group Directory
+    -- WhatsApp Group Directory (Scoped per user so each user syncs/manages their own WhatsApp groups)
     CREATE TABLE IF NOT EXISTS group_contacts (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL DEFAULT 1,
       group_name TEXT NOT NULL,
-      group_jid TEXT UNIQUE,
+      group_jid TEXT,
       category TEXT DEFAULT 'General',
       is_active INTEGER DEFAULT 1,
       notes TEXT,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+      UNIQUE(user_id, group_jid)
     );
 
     -- Broadcast Jobs
@@ -70,6 +74,7 @@ function initializeDatabase() {
       template_id INTEGER NOT NULL,
       template_title TEXT NOT NULL,
       message_type TEXT NOT NULL,
+      sender_phone TEXT,
       total_groups INTEGER NOT NULL DEFAULT 0,
       success_count INTEGER NOT NULL DEFAULT 0,
       fail_count INTEGER NOT NULL DEFAULT 0,
@@ -106,13 +111,53 @@ function initializeDatabase() {
     );
 
     -- Indexes for high-speed queries on large datasets (1000+ groups / thousands of logs)
-    CREATE INDEX IF NOT EXISTS idx_group_contacts_name ON group_contacts(group_name);
-    CREATE INDEX IF NOT EXISTS idx_group_contacts_category ON group_contacts(category);
     CREATE INDEX IF NOT EXISTS idx_broadcast_logs_job ON broadcast_logs(job_id);
     CREATE INDEX IF NOT EXISTS idx_broadcast_logs_status ON broadcast_logs(status);
     CREATE INDEX IF NOT EXISTS idx_broadcast_jobs_user ON broadcast_jobs(user_id);
     CREATE INDEX IF NOT EXISTS idx_audit_logs_user ON audit_logs(user_id);
   `);
+
+  // Migrate existing group_contacts table cleanly to include per-user isolation + UNIQUE(user_id, group_jid)
+  const groupCols = db.prepare('PRAGMA table_info(group_contacts)').all();
+  if (!groupCols.some(c => c.name === 'user_id')) {
+    db.pragma('foreign_keys = OFF');
+    const migrateGroups = db.transaction(() => {
+      db.exec(`
+        CREATE TABLE group_contacts_migrated (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id INTEGER NOT NULL DEFAULT 1,
+          group_name TEXT NOT NULL,
+          group_jid TEXT,
+          category TEXT DEFAULT 'General',
+          is_active INTEGER DEFAULT 1,
+          notes TEXT,
+          created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+          updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+          UNIQUE(user_id, group_jid)
+        );
+        INSERT INTO group_contacts_migrated (id, user_id, group_name, group_jid, category, is_active, notes, created_at, updated_at)
+        SELECT id, 1, group_name, group_jid, category, is_active, notes, created_at, updated_at FROM group_contacts;
+        DROP TABLE group_contacts;
+        ALTER TABLE group_contacts_migrated RENAME TO group_contacts;
+      `);
+    });
+    migrateGroups();
+    db.pragma('foreign_keys = ON');
+    console.log('[DB] Migrated group_contacts to per-user WhatsApp ownership');
+  }
+
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_group_contacts_name ON group_contacts(group_name);
+    CREATE INDEX IF NOT EXISTS idx_group_contacts_category ON group_contacts(category);
+    CREATE INDEX IF NOT EXISTS idx_group_contacts_user_name ON group_contacts(user_id, group_name);
+    CREATE INDEX IF NOT EXISTS idx_group_contacts_user_cat ON group_contacts(user_id, category);
+  `);
+
+  const jobCols = db.prepare('PRAGMA table_info(broadcast_jobs)').all();
+  if (!jobCols.some(c => c.name === 'sender_phone')) {
+    db.exec('ALTER TABLE broadcast_jobs ADD COLUMN sender_phone TEXT;');
+  }
 
   // Seed default Admin & Dispatcher if no users exist
   const userCount = db.prepare('SELECT COUNT(*) as count FROM users').get().count;
@@ -151,10 +196,10 @@ function initializeDatabase() {
 
     console.log('[DB] Seeded default templates');
 
-    // Seed sample groups for testing (user can add more or upload 1000s)
+    // Seed sample groups for Admin testing (each user syncs their own live groups)
     const insertGroup = db.prepare(`
-      INSERT INTO group_contacts (group_name, group_jid, category)
-      VALUES (?, ?, ?)
+      INSERT INTO group_contacts (user_id, group_name, group_jid, category)
+      VALUES (?, ?, ?, ?)
     `);
 
     const sampleGroups = [
@@ -172,7 +217,7 @@ function initializeDatabase() {
 
     const insertManyGroups = db.transaction((groups) => {
       for (const [name, jid, cat] of groups) {
-        insertGroup.run(name, jid, cat);
+        insertGroup.run(1, name, jid, cat);
       }
     });
 

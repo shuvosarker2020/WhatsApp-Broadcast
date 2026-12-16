@@ -9,7 +9,7 @@ class BroadcastQueue extends EventEmitter {
     super();
     this.jobs = new Map(); // jobId -> jobState
     this.activeWorkers = 0;
-    this.maxConcurrentJobs = 3; // Number of broadcasts running in parallel
+    this.maxConcurrentJobs = config.maxConcurrentJobs || 25; // Allow 10+ concurrent users to dispatch simultaneously
     this.queue = []; // Array of jobIds waiting to run
     this.io = null;
   }
@@ -53,12 +53,15 @@ class BroadcastQueue extends EventEmitter {
       ? Math.min(parsedConc, config.maxBroadcastConcurrency)
       : config.defaultBroadcastConcurrency;
 
+    const userSession = baileysManager.getSession(userId);
+    const senderPhone = userSession.connectedUser || (userSession.simulationMode ? 'SIMULATION' : null);
+
     // 2. Insert into broadcast_jobs
     const insertJob = db.prepare(`
       INSERT INTO broadcast_jobs (
-        user_id, template_id, template_title, message_type,
+        user_id, template_id, template_title, message_type, sender_phone,
         total_groups, success_count, fail_count, status
-      ) VALUES (?, ?, ?, ?, ?, 0, 0, 'queued')
+      ) VALUES (?, ?, ?, ?, ?, ?, 0, 0, 'queued')
     `);
 
     const result = insertJob.run(
@@ -66,6 +69,7 @@ class BroadcastQueue extends EventEmitter {
       template.id,
       template.title,
       template.message_type,
+      senderPhone,
       groupList.length
     );
 
@@ -167,13 +171,13 @@ class BroadcastQueue extends EventEmitter {
         let itemError = null;
 
         try {
-          // Resolve JID if missing
+          // Resolve JID strictly within this user's own WhatsApp groups/session
           if (!targetJid || !targetJid.endsWith('@g.us')) {
-            targetJid = await baileysManager.resolveGroupJid(groupName);
+            targetJid = await baileysManager.resolveGroupJid(job.userId, groupName);
           }
 
-          if (!targetJid && !baileysManager.simulationMode) {
-            throw new Error(`Could not find group JID for "${groupName}". Make sure the phone is a member of this group.`);
+          if (!targetJid && !baileysManager.isSimulationMode(job.userId)) {
+            throw new Error(`Could not find group JID for "${groupName}". Make sure your WhatsApp number is a member of this group.`);
           }
 
           // Format dynamic placeholders
@@ -192,26 +196,30 @@ class BroadcastQueue extends EventEmitter {
 
           const personalizedContent = personalize(job.template.content_text);
 
-          // Send based on template type
+          // Send exclusively through this user's own WhatsApp session
           if (job.template.message_type === 'image') {
             await baileysManager.sendImageMessage(
+              job.userId,
               targetJid || 'simulated@g.us',
               job.template.file_path,
               personalizedContent
             );
           } else if (job.template.message_type === 'video') {
             await baileysManager.sendVideoMessage(
+              job.userId,
               targetJid || 'simulated@g.us',
               job.template.file_path,
               personalizedContent
             );
           } else if (job.template.message_type === 'audio') {
             await baileysManager.sendAudioMessage(
+              job.userId,
               targetJid || 'simulated@g.us',
               job.template.file_path
             );
           } else if (job.template.message_type === 'document') {
             await baileysManager.sendDocumentMessage(
+              job.userId,
               targetJid || 'simulated@g.us',
               job.template.file_path,
               job.template.file_name,
@@ -221,6 +229,7 @@ class BroadcastQueue extends EventEmitter {
           } else {
             // Default text
             await baileysManager.sendTextMessage(
+              job.userId,
               targetJid || 'simulated@g.us',
               personalizedContent
             );

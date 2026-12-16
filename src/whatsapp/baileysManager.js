@@ -117,25 +117,56 @@ function createMediaCache(ttlMs = 10 * 60 * 1000, maxEntries = 200) {
   };
 }
 
-class BaileysManager {
-  constructor() {
+class WhatsAppUserSession {
+  constructor(userId, manager) {
+    this.userId = Number(userId);
+    this.manager = manager;
+    this.sessionDir = path.join(config.sessionDir, `user_${this.userId}`);
     this.sock = null;
     this.status = 'disconnected'; // 'disconnected' | 'connecting' | 'qr_ready' | 'connected'
     this.qrCodeDataUrl = null;
     this.connectedUser = null;
-    this.io = null; // Socket.IO server reference
-    this.simulationMode = false; // Toggle for testing/mocking when no physical phone is connected
+    this.simulationMode = false;
     this.reconnectAttempts = 0;
     this.maxReconnectAttempts = 5;
-    this.cachedGroups = new Map(); // jid -> { subject, id }
+    this.cachedGroups = new Map(); // jid -> { id, subject }
     this.groupMetadataCache = new Map(); // jid -> { data, expiresAt }
     this.mediaCache = createMediaCache();
-    this.mediaWarmPromises = new Map(); // cacheKey -> Promise
+    this.mediaWarmPromises = new Map();
     this.baileysLogger = null;
     this.initializingPromise = null;
     this.reconnectTimer = null;
     this.qrWaiters = new Set();
     this.isShuttingDown = false;
+    this.lastMediaError = null;
+    this.lastError = null;
+  }
+
+  broadcastStatus() {
+    this.manager.broadcastUserStatus(this.userId);
+    this.manager.broadcastAdminSessions();
+  }
+
+  resolveQrWaiters() {
+    for (const resolve of this.qrWaiters) {
+      resolve();
+    }
+    this.qrWaiters.clear();
+  }
+
+  waitForQrOrConnection(timeoutMs = 8000) {
+    if (this.qrCodeDataUrl || this.status === 'connected') {
+      return Promise.resolve();
+    }
+    return new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        this.qrWaiters.delete(done);
+        resolve();
+      };
+      const timer = setTimeout(done, timeoutMs);
+      this.qrWaiters.add(done);
+    });
   }
 
   getCachedGroupMetadata(jid) {
@@ -209,7 +240,7 @@ class BaileysManager {
           }
 
           const backoffMs = 2500 * attempt;
-          logger.warn(`[Baileys Media] Pre-upload attempt ${attempt}/${maxAttempts} failed (${this.lastMediaError || msg}); refreshing media route and retrying in ${backoffMs}ms...`);
+          logger.warn(`[WhatsApp User #${this.userId}] Pre-upload attempt ${attempt}/${maxAttempts} failed (${this.lastMediaError || msg}); retrying in ${backoffMs}ms...`);
           await new Promise(r => setTimeout(r, backoffMs));
           await sock.refreshMediaConn(true).catch(() => {});
         }
@@ -223,50 +254,6 @@ class BaileysManager {
     await warmPromise;
   }
 
-  setSocketIO(io) {
-    this.io = io;
-  }
-
-  resolveQrWaiters() {
-    for (const resolve of this.qrWaiters) {
-      resolve();
-    }
-    this.qrWaiters.clear();
-  }
-
-  waitForQrOrConnection(timeoutMs = 8000) {
-    if (this.qrCodeDataUrl || this.status === 'connected') {
-      return Promise.resolve();
-    }
-    return new Promise((resolve) => {
-      const done = () => {
-        clearTimeout(timer);
-        this.qrWaiters.delete(done);
-        resolve();
-      };
-      const timer = setTimeout(done, timeoutMs);
-      this.qrWaiters.add(done);
-    });
-  }
-
-  broadcastStatus() {
-    if (!this.io) return;
-    const basePayload = {
-      status: this.status,
-      connectedUser: this.connectedUser,
-      simulationMode: this.simulationMode,
-      groupsCount: this.cachedGroups.size
-    };
-    this.io.to('role:admin').emit('wa:status', {
-      ...basePayload,
-      qrCode: this.qrCodeDataUrl
-    });
-    this.io.to('role:user').emit('wa:status', {
-      ...basePayload,
-      qrCode: null
-    });
-  }
-
   async initialize(options = {}) {
     const { force = false } = options;
 
@@ -276,12 +263,7 @@ class BaileysManager {
     }
     this.isShuttingDown = false;
 
-    if (!force && this.status === 'qr_ready' && this.qrCodeDataUrl) {
-      this.broadcastStatus();
-      return;
-    }
-
-    if (!force && this.initializingPromise) {
+    if (this.initializingPromise && !force) {
       return await this.initializingPromise;
     }
 
@@ -302,21 +284,23 @@ class BaileysManager {
 
     this.initializingPromise = (async () => {
       try {
-        if (!fs.existsSync(config.sessionDir)) {
-          fs.mkdirSync(config.sessionDir, { recursive: true });
+        if (!fs.existsSync(this.sessionDir)) {
+          fs.mkdirSync(this.sessionDir, { recursive: true });
         }
 
         this.status = 'connecting';
         this.qrCodeDataUrl = null;
+        this.lastError = null;
         this.broadcastStatus();
 
-        const { state, saveCreds } = await useMultiFileAuthState(config.sessionDir);
+        const { state, saveCreds } = await useMultiFileAuthState(this.sessionDir);
         const { version } = await fetchLatestBaileysVersion().catch(() => ({ version: [2, 3000, 1015901307] }));
 
         this.lastMediaError = null;
         this.baileysLogger = createBaileysLogger((errText) => {
           this.lastMediaError = errText;
         });
+
         const currentSock = makeWASocket({
           version,
           logger: this.baileysLogger,
@@ -333,11 +317,11 @@ class BaileysManager {
 
         // Wrap sends: pre-upload shared media once across concurrent workers + use cached group metadata
         const rawSendMessage = currentSock.sendMessage.bind(currentSock);
-        currentSock.sendMessage = async (jid, content, options = {}) => {
+        currentSock.sendMessage = async (jid, content, sendOptions = {}) => {
           const mediaType = ['image', 'video', 'audio', 'document'].find(k => Boolean(content && content[k]));
           const sendOpts = (typeof jid === 'string' && jid.endsWith('@g.us') && this.getCachedGroupMetadata(jid))
-            ? { ...options, useCachedGroupMetadata: true }
-            : options;
+            ? { ...sendOptions, useCachedGroupMetadata: true }
+            : sendOptions;
 
           if (!mediaType) {
             return await rawSendMessage(jid, content, sendOpts);
@@ -368,13 +352,14 @@ class BaileysManager {
               }
 
               const backoffMs = 2500 * attempt;
-              logger.warn(`[Baileys Media] Attempt ${attempt}/${maxAttempts} failed (${this.lastMediaError || msg}); refreshing media route and retrying in ${backoffMs}ms...`);
+              logger.warn(`[WhatsApp User #${this.userId}] Attempt ${attempt}/${maxAttempts} failed (${this.lastMediaError || msg}); retrying in ${backoffMs}ms...`);
               await new Promise(r => setTimeout(r, backoffMs));
               await currentSock.refreshMediaConn(true).catch(() => {});
             }
           }
           throw lastErr;
         };
+
         this.sock = currentSock;
 
         currentSock.ev.on('creds.update', saveCreds);
@@ -392,7 +377,6 @@ class BaileysManager {
         });
 
         currentSock.ev.on('connection.update', async (update) => {
-          // Ignore stale events from replaced sockets
           if (this.sock !== currentSock) return;
 
           const { connection, lastDisconnect, qr } = update;
@@ -401,11 +385,11 @@ class BaileysManager {
             try {
               this.qrCodeDataUrl = await QRCode.toDataURL(qr, { scale: 6, margin: 2 });
               this.status = 'qr_ready';
-              logger.info('[WhatsApp] New QR code generated');
+              logger.info(`[WhatsApp User #${this.userId}] New QR code generated`);
               this.broadcastStatus();
               this.resolveQrWaiters();
             } catch (qrErr) {
-              logger.error('[WhatsApp] Failed to generate QR code data URL', qrErr);
+              logger.error(`[WhatsApp User #${this.userId}] Failed to generate QR code data URL`, qrErr);
             }
           }
 
@@ -421,41 +405,44 @@ class BaileysManager {
             this.status = 'disconnected';
             this.qrCodeDataUrl = null;
             this.connectedUser = null;
-            logger.warn(`[WhatsApp] Connection closed. Status code: ${statusCode}. Reconnecting: ${shouldReconnect}`);
+            this.lastError = lastDisconnect?.error?.message || `Disconnected (code: ${statusCode || 'unknown'})`;
+            logger.warn(`[WhatsApp User #${this.userId}] Connection closed. Status code: ${statusCode}. Reconnecting: ${shouldReconnect}`);
             this.broadcastStatus();
             this.resolveQrWaiters();
 
             if (statusCode === DisconnectReason.restartRequired) {
-              logger.info('[WhatsApp] Restart required after pairing, reconnecting...');
+              logger.info(`[WhatsApp User #${this.userId}] Restart required after pairing, reconnecting...`);
               this.reconnectTimer = setTimeout(() => this.initialize(), 1000);
             } else if (shouldReconnect && this.reconnectAttempts < this.maxReconnectAttempts) {
               this.reconnectAttempts++;
               const delay = Math.min(5000 * this.reconnectAttempts, 30000);
-              logger.info(`[WhatsApp] Reconnecting attempt ${this.reconnectAttempts} in ${delay}ms...`);
+              logger.info(`[WhatsApp User #${this.userId}] Reconnecting attempt ${this.reconnectAttempts} in ${delay}ms...`);
               this.reconnectTimer = setTimeout(() => this.initialize(), delay);
             } else if (statusCode === DisconnectReason.loggedOut) {
-              logger.warn('[WhatsApp] Device logged out. Clearing session directory.');
+              logger.warn(`[WhatsApp User #${this.userId}] Device logged out. Clearing session directory.`);
               this.clearSession();
+              this.broadcastStatus();
             }
           } else if (connection === 'open') {
             this.status = 'connected';
             this.qrCodeDataUrl = null;
             this.reconnectAttempts = 0;
+            this.lastError = null;
             this.connectedUser = currentSock.user?.id ? currentSock.user.id.split(':')[0] : 'Linked Device';
-            logger.info(`[WhatsApp] Connection opened successfully. Linked: ${this.connectedUser}`);
+            logger.info(`[WhatsApp User #${this.userId}] Connection opened successfully. Linked: ${this.connectedUser}`);
             this.broadcastStatus();
             this.resolveQrWaiters();
 
-            // Automatically sync participating groups
             await this.syncParticipatingGroups().catch(err => {
-              logger.error('[WhatsApp] Initial group sync error', err);
+              logger.error(`[WhatsApp User #${this.userId}] Initial group sync error`, err);
             });
           }
         });
       } catch (err) {
         this.status = 'disconnected';
         this.qrCodeDataUrl = null;
-        logger.error('[WhatsApp] Initialization error', err);
+        this.lastError = err.message || 'Initialization failed';
+        logger.error(`[WhatsApp User #${this.userId}] Initialization error`, err);
         this.broadcastStatus();
         this.resolveQrWaiters();
         throw err;
@@ -473,45 +460,48 @@ class BaileysManager {
     }
 
     try {
-      logger.info('[WhatsApp] Syncing participating groups from WhatsApp...');
+      logger.info(`[WhatsApp User #${this.userId}] Syncing participating groups from WhatsApp...`);
       const groupsData = await this.sock.groupFetchAllParticipating();
       const groups = Object.values(groupsData);
 
       const insertOrUpdate = db.prepare(`
-        INSERT INTO group_contacts (group_name, group_jid, category, is_active)
-        VALUES (?, ?, 'WhatsApp Live', 1)
-        ON CONFLICT(group_jid) DO UPDATE SET
+        INSERT INTO group_contacts (user_id, group_name, group_jid, category, is_active)
+        VALUES (?, ?, ?, 'WhatsApp Live', 1)
+        ON CONFLICT(user_id, group_jid) DO UPDATE SET
           group_name = excluded.group_name,
+          is_active = 1,
           updated_at = CURRENT_TIMESTAMP
       `);
 
+      this.cachedGroups.clear();
       const syncTx = db.transaction((groupList) => {
         for (const g of groupList) {
-          insertOrUpdate.run(g.subject, g.id);
+          insertOrUpdate.run(this.userId, g.subject, g.id);
           this.cachedGroups.set(g.id, { id: g.id, subject: g.subject });
           this.setCachedGroupMetadata(g.id, g);
         }
       });
 
       syncTx(groups);
-      logger.info(`[WhatsApp] Successfully synced ${groups.length} groups into database.`);
+      logger.info(`[WhatsApp User #${this.userId}] Synced ${groups.length} groups into database.`);
       this.broadcastStatus();
       return groups;
     } catch (err) {
-      logger.error('[WhatsApp] Error syncing groups', err);
+      logger.error(`[WhatsApp User #${this.userId}] Error syncing groups`, err);
       throw err;
     }
   }
 
   toggleSimulationMode(enabled) {
     this.simulationMode = Boolean(enabled);
-    logger.info(`[WhatsApp] Simulation mode set to: ${this.simulationMode}`);
+    logger.info(`[WhatsApp User #${this.userId}] Simulation mode set to: ${this.simulationMode}`);
     this.broadcastStatus();
     return this.simulationMode;
   }
 
   async disconnect() {
     try {
+      this.isShuttingDown = true;
       if (this.reconnectTimer) {
         clearTimeout(this.reconnectTimer);
         this.reconnectTimer = null;
@@ -527,22 +517,25 @@ class BaileysManager {
       this.qrCodeDataUrl = null;
       this.connectedUser = null;
       this.reconnectAttempts = 0;
+      this.cachedGroups.clear();
+      this.groupMetadataCache.clear();
       this.broadcastStatus();
       this.resolveQrWaiters();
-      logger.info('[WhatsApp] Disconnected and session cleared.');
+      logger.info(`[WhatsApp User #${this.userId}] Disconnected and session cleared.`);
     } catch (err) {
-      logger.error('[WhatsApp] Disconnect error', err);
+      logger.error(`[WhatsApp User #${this.userId}] Disconnect error`, err);
+    } finally {
+      this.isShuttingDown = false;
     }
   }
 
   clearSession() {
     try {
-      if (fs.existsSync(config.sessionDir)) {
-        fs.rmSync(config.sessionDir, { recursive: true, force: true });
-        fs.mkdirSync(config.sessionDir, { recursive: true });
+      if (fs.existsSync(this.sessionDir)) {
+        fs.rmSync(this.sessionDir, { recursive: true, force: true });
       }
     } catch (err) {
-      logger.error('[WhatsApp] Error clearing session dir', err);
+      logger.error(`[WhatsApp User #${this.userId}] Error clearing session dir`, err);
     }
   }
 
@@ -551,18 +544,16 @@ class BaileysManager {
       return groupNameOrJid;
     }
 
-    // Lookup exact or case-insensitive in database first
     const row = db.prepare(`
       SELECT group_jid FROM group_contacts
-      WHERE group_name = ? COLLATE NOCASE AND group_jid IS NOT NULL
+      WHERE user_id = ? AND group_name = ? COLLATE NOCASE AND group_jid IS NOT NULL
       ORDER BY (group_name = ?) DESC, id ASC
       LIMIT 1
-    `).get(groupNameOrJid, groupNameOrJid);
+    `).get(this.userId, groupNameOrJid, groupNameOrJid);
     if (row && row.group_jid) {
       return row.group_jid;
     }
 
-    // Lookup in cached live groups
     for (const [jid, group] of this.cachedGroups.entries()) {
       if (group.subject.toLowerCase() === groupNameOrJid.toLowerCase()) {
         return jid;
@@ -574,12 +565,12 @@ class BaileysManager {
 
   async sendTextMessage(targetJid, text) {
     if (this.simulationMode) {
-      await new Promise(r => setTimeout(r, 600)); // Simulate sending latency
+      await new Promise(r => setTimeout(r, 600));
       return { success: true, simulated: true, timestamp: Date.now() };
     }
 
     if (!this.sock || this.status !== 'connected') {
-      throw new Error('WhatsApp is not connected. Please scan the QR code first or enable Simulation Mode.');
+      throw new Error('Your WhatsApp is not connected. Please link your WhatsApp QR code first.');
     }
 
     return await this.sock.sendMessage(targetJid, { text });
@@ -592,7 +583,7 @@ class BaileysManager {
     }
 
     if (!this.sock || this.status !== 'connected') {
-      throw new Error('WhatsApp is not connected. Please scan the QR code first or enable Simulation Mode.');
+      throw new Error('Your WhatsApp is not connected. Please link your WhatsApp QR code first.');
     }
 
     if (!fs.existsSync(imagePath)) {
@@ -614,7 +605,7 @@ class BaileysManager {
     }
 
     if (!this.sock || this.status !== 'connected') {
-      throw new Error('WhatsApp is not connected. Please scan the QR code first or enable Simulation Mode.');
+      throw new Error('Your WhatsApp is not connected. Please link your WhatsApp QR code first.');
     }
 
     if (!fs.existsSync(videoPath)) {
@@ -634,7 +625,7 @@ class BaileysManager {
     }
 
     if (!this.sock || this.status !== 'connected') {
-      throw new Error('WhatsApp is not connected. Please scan the QR code first or enable Simulation Mode.');
+      throw new Error('Your WhatsApp is not connected. Please link your WhatsApp QR code first.');
     }
 
     if (!fs.existsSync(audioPath)) {
@@ -655,7 +646,7 @@ class BaileysManager {
     }
 
     if (!this.sock || this.status !== 'connected') {
-      throw new Error('WhatsApp is not connected. Please scan the QR code first or enable Simulation Mode.');
+      throw new Error('Your WhatsApp is not connected. Please link your WhatsApp QR code first.');
     }
 
     if (!fs.existsSync(docPath)) {
@@ -686,5 +677,196 @@ class BaileysManager {
   }
 }
 
-const instance = new BaileysManager();
+class MultiSessionBaileysManager {
+  constructor() {
+    this.sessions = new Map(); // userId -> WhatsAppUserSession
+    this.io = null;
+  }
+
+  setSocketIO(io) {
+    this.io = io;
+  }
+
+  getSession(userId) {
+    const uid = Number(userId);
+    if (!Number.isInteger(uid) || uid <= 0) {
+      throw new Error('Valid user ID is required for WhatsApp session.');
+    }
+    let session = this.sessions.get(uid);
+    if (!session) {
+      session = new WhatsAppUserSession(uid, this);
+      this.sessions.set(uid, session);
+    }
+    return session;
+  }
+
+  migrateLegacySession() {
+    try {
+      const legacyCreds = path.join(config.sessionDir, 'creds.json');
+      const user1Dir = path.join(config.sessionDir, 'user_1');
+      if (fs.existsSync(legacyCreds) && !fs.existsSync(user1Dir)) {
+        fs.mkdirSync(user1Dir, { recursive: true });
+        for (const entry of fs.readdirSync(config.sessionDir)) {
+          if (/^user_\d+$/.test(entry)) continue;
+          const src = path.join(config.sessionDir, entry);
+          const dst = path.join(user1Dir, entry);
+          fs.renameSync(src, dst);
+        }
+        logger.info('[WhatsApp] Migrated legacy root session into multi-user directory user_1.');
+      }
+    } catch (err) {
+      logger.error('[WhatsApp] Legacy session migration error:', err);
+    }
+  }
+
+  async initializeExistingSessions() {
+    if (!fs.existsSync(config.sessionDir)) {
+      fs.mkdirSync(config.sessionDir, { recursive: true });
+      return;
+    }
+
+    this.migrateLegacySession();
+
+    const entries = fs.readdirSync(config.sessionDir, { withFileTypes: true });
+    const resumePromises = [];
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      const match = /^user_(\d+)$/.exec(entry.name);
+      if (!match) continue;
+      const uid = Number(match[1]);
+      const credsFile = path.join(config.sessionDir, entry.name, 'creds.json');
+      if (!fs.existsSync(credsFile)) continue;
+
+      const userRow = db.prepare('SELECT id, username, is_active FROM users WHERE id = ?').get(uid);
+      if (!userRow || userRow.is_active !== 1) continue;
+
+      logger.info(`[WhatsApp] Found saved session for user #${uid} (${userRow.username}). Auto-reconnecting...`);
+      resumePromises.push(
+        this.initialize(uid).catch(err => {
+          logger.warn(`[WhatsApp User #${uid}] Auto-reconnect failed:`, err.message || err);
+        })
+      );
+    }
+
+    if (resumePromises.length === 0) {
+      logger.info('[WhatsApp] No active saved user sessions. Ready for per-user QR linking.');
+    }
+  }
+
+  getUserStatusPayload(userId, includeAdminDetails = false) {
+    const session = this.getSession(userId);
+    return {
+      status: session.status,
+      qrCode: (includeAdminDetails || session.status !== 'connected') ? session.qrCodeDataUrl : null,
+      connectedUser: includeAdminDetails ? session.connectedUser : null,
+      simulationMode: session.simulationMode,
+      groupsCount: session.cachedGroups.size,
+      cachedGroupsCount: session.cachedGroups.size
+    };
+  }
+
+  broadcastUserStatus(userId) {
+    if (!this.io) return;
+    const userRow = db.prepare('SELECT role FROM users WHERE id = ?').get(Number(userId));
+    const isAdmin = userRow?.role === 'admin';
+    this.io.to(`user:${userId}`).emit('wa:status', this.getUserStatusPayload(userId, isAdmin));
+  }
+
+  listAllSessions() {
+    const users = db.prepare(`
+      SELECT id, username, display_name, role, is_active
+      FROM users
+      ORDER BY id ASC
+    `).all();
+
+    const groupCounts = db.prepare(`
+      SELECT user_id, COUNT(*) as cnt
+      FROM group_contacts
+      WHERE is_active = 1
+      GROUP BY user_id
+    `).all();
+    const groupCountMap = new Map(groupCounts.map(r => [r.user_id, r.cnt]));
+
+    return users.map(u => {
+      const live = this.sessions.get(u.id);
+      const userCreds = path.join(config.sessionDir, `user_${u.id}`, 'creds.json');
+      const hasSavedSession = fs.existsSync(userCreds);
+      return {
+        userId: u.id,
+        username: u.username,
+        displayName: u.display_name,
+        role: u.role,
+        isActive: u.is_active === 1,
+        status: live ? live.status : 'disconnected',
+        connectedUser: live?.connectedUser || null,
+        hasSavedSession,
+        simulationMode: Boolean(live?.simulationMode),
+        cachedGroupsCount: live?.cachedGroups?.size || 0,
+        dbGroupsCount: groupCountMap.get(u.id) || 0,
+        lastError: live?.lastMediaError || live?.lastError || null
+      };
+    });
+  }
+
+  broadcastAdminSessions() {
+    if (!this.io) return;
+    this.io.to('role:admin').emit('wa:sessions', this.listAllSessions());
+  }
+
+  initialize(userId, options = {}) {
+    return this.getSession(userId).initialize(options);
+  }
+
+  waitForQrOrConnection(userId, timeoutMs = 8000) {
+    return this.getSession(userId).waitForQrOrConnection(timeoutMs);
+  }
+
+  syncParticipatingGroups(userId) {
+    return this.getSession(userId).syncParticipatingGroups();
+  }
+
+  toggleSimulationMode(userId, enabled) {
+    return this.getSession(userId).toggleSimulationMode(enabled);
+  }
+
+  isSimulationMode(userId) {
+    return Boolean(this.getSession(userId).simulationMode);
+  }
+
+  disconnect(userId) {
+    return this.getSession(userId).disconnect();
+  }
+
+  resolveGroupJid(userId, groupNameOrJid) {
+    return this.getSession(userId).resolveGroupJid(groupNameOrJid);
+  }
+
+  sendTextMessage(userId, targetJid, text) {
+    return this.getSession(userId).sendTextMessage(targetJid, text);
+  }
+
+  sendImageMessage(userId, targetJid, imagePath, caption = '') {
+    return this.getSession(userId).sendImageMessage(targetJid, imagePath, caption);
+  }
+
+  sendVideoMessage(userId, targetJid, videoPath, caption = '') {
+    return this.getSession(userId).sendVideoMessage(targetJid, videoPath, caption);
+  }
+
+  sendAudioMessage(userId, targetJid, audioPath) {
+    return this.getSession(userId).sendAudioMessage(targetJid, audioPath);
+  }
+
+  sendDocumentMessage(userId, targetJid, docPath, originalFileName, mimeType = 'application/pdf', caption = '') {
+    return this.getSession(userId).sendDocumentMessage(targetJid, docPath, originalFileName, mimeType, caption);
+  }
+
+  shutdownAll() {
+    for (const session of this.sessions.values()) {
+      session.shutdown();
+    }
+  }
+}
+
+const instance = new MultiSessionBaileysManager();
 module.exports = instance;

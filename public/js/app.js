@@ -38,7 +38,8 @@ const App = {
     backups: [],
     historyJobs: [],
     auditLogs: [],
-    usersList: []
+    usersList: [],
+    waSessions: []
   },
 
   async init() {
@@ -87,6 +88,13 @@ const App = {
           (e.detail.groupsCount && e.detail.groupsCount !== prevGroupsCount))
       ) {
         this.refreshGroupsData();
+      }
+    });
+
+    window.addEventListener('wa:sessions-change', (e) => {
+      this.state.waSessions = Array.isArray(e.detail) ? e.detail : [];
+      if (this.state.user?.role === 'admin' && this.state.currentTab === 'users') {
+        this.renderWaSessionsTable(this.state.waSessions);
       }
     });
 
@@ -243,6 +251,16 @@ const App = {
           const id = parseInt(actionEl.getAttribute('data-id'), 10);
           const next = parseInt(actionEl.getAttribute('data-next-active'), 10);
           if (!isNaN(id)) this.toggleUserStatus(id, next);
+        }
+        else if (action === 'refresh-wa-sessions') {
+          e.preventDefault();
+          this.loadWaSessions();
+        }
+        else if (action === 'admin-disconnect-session') {
+          e.preventDefault();
+          const uid = parseInt(actionEl.getAttribute('data-user-id'), 10);
+          const label = actionEl.getAttribute('data-user-label') || `User #${uid}`;
+          if (!isNaN(uid)) this.adminDisconnectSession(uid, label);
         }
       }
     });
@@ -556,6 +574,10 @@ const App = {
   },
 
   switchTab(tabName) {
+    if (['history', 'backup', 'users'].includes(tabName) && this.state.user?.role !== 'admin') {
+      this.showToast('Access denied. Administrator privileges required.', 'error');
+      tabName = 'broadcast';
+    }
     this.state.currentTab = tabName;
 
     document.querySelectorAll('.nav-tab').forEach(btn => {
@@ -605,6 +627,7 @@ const App = {
     const badge = document.getElementById('wa-status-pill');
     const dot = document.getElementById('wa-status-dot');
     const text = document.getElementById('wa-status-text');
+    const isAdmin = this.state.user?.role === 'admin';
 
     if (!badge || !dot || !text) return;
 
@@ -615,7 +638,9 @@ const App = {
     } else if (this.state.waStatus.status === 'connected') {
       badge.className = 'flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 cursor-pointer';
       dot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-500 pulse-green';
-      text.textContent = `Online: +${this.state.waStatus.connectedUser || 'Linked'}`;
+      text.textContent = isAdmin
+        ? `Online: +${this.state.waStatus.connectedUser || 'Linked'}`
+        : 'My WhatsApp: Ready';
     } else if (this.state.waStatus.status === 'qr_ready') {
       badge.className = 'flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-300 cursor-pointer';
       dot.className = 'w-2.5 h-2.5 rounded-full bg-amber-500 pulse-amber';
@@ -627,7 +652,7 @@ const App = {
     } else {
       badge.className = 'flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-600 border border-slate-200 cursor-pointer';
       dot.className = 'w-2.5 h-2.5 rounded-full bg-slate-400';
-      text.textContent = 'Offline (Click to link)';
+      text.textContent = 'Link My WhatsApp (QR)';
     }
   },
 
@@ -651,7 +676,7 @@ const App = {
     this.updateQrModal();
     this.startWaStatusPolling();
 
-    if (this.state.user?.role === 'admin' && this.state.waStatus.status !== 'connected' && !this.state.waStatus.qrCode) {
+    if (this.state.waStatus.status !== 'connected' && !this.state.waStatus.qrCode) {
       await this.triggerWaConnect(false);
     }
   },
@@ -698,7 +723,7 @@ const App = {
     const isConnected = this.state.waStatus.status === 'connected';
     const banner = document.getElementById('wa-connected-banner');
     const qrContainer = document.getElementById('wa-qr-container');
-    const readonlyNote = document.getElementById('wa-user-readonly-note');
+    const userHint = document.getElementById('wa-user-connected-hint');
     const phoneSpan = document.getElementById('wa-connected-phone');
     const qrImg = document.getElementById('wa-qr-image');
     const loadingEl = document.getElementById('wa-qr-loading');
@@ -708,19 +733,13 @@ const App = {
     if (isConnected) {
       if (banner) banner.classList.remove('hidden');
       if (qrContainer) qrContainer.classList.add('hidden');
-      if (readonlyNote) readonlyNote.classList.add('hidden');
-      if (phoneSpan) phoneSpan.textContent = `+${this.state.waStatus.connectedUser || 'Linked Phone'}`;
+      if (userHint) userHint.classList.toggle('hidden', isAdmin);
+      if (phoneSpan) phoneSpan.textContent = isAdmin ? `+${this.state.waStatus.connectedUser || 'Linked Phone'}` : '';
       return;
     }
 
     if (banner) banner.classList.add('hidden');
-    if (!isAdmin) {
-      if (qrContainer) qrContainer.classList.add('hidden');
-      if (readonlyNote) readonlyNote.classList.remove('hidden');
-      return;
-    }
-
-    if (readonlyNote) readonlyNote.classList.add('hidden');
+    if (userHint) userHint.classList.add('hidden');
     if (qrContainer) qrContainer.classList.remove('hidden');
 
     if (this.state.waStatus.qrCode && qrImg) {
@@ -1931,7 +1950,6 @@ const App = {
       return;
     }
 
-    const isAdmin = this.state.user?.role === 'admin';
     const limit = this.state.dirRenderLimit || 200;
     const slice = groups.slice(0, limit);
     const hasMore = groups.length > slice.length;
@@ -1945,14 +1963,12 @@ const App = {
           <span class="px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-700">${escapeHtml(g.category || 'General')}</span>
         </td>
         <td class="px-4 py-3 text-right whitespace-nowrap">
-          ${isAdmin ? `
           <button type="button" data-action="edit-group" data-id="${g.id}" class="text-purple-600 hover:text-purple-800 text-xs font-semibold px-2 py-1 rounded hover:bg-purple-50 transition mr-1 cursor-pointer">
             Edit
           </button>
           <button type="button" data-action="delete-group" data-id="${g.id}" class="text-rose-600 hover:text-rose-800 text-xs font-semibold px-2 py-1 rounded hover:bg-rose-50 transition cursor-pointer">
             Remove
           </button>
-          ` : '<span class="text-xs text-slate-400">Read-Only</span>'}
         </td>
       </tr>
     `).join('') + (hasMore ? `
@@ -2202,7 +2218,10 @@ const App = {
           <div class="font-semibold text-slate-900 text-sm">${escapeHtml(j.template_title)}</div>
           <div class="text-[10px] text-slate-400 uppercase font-mono">${escapeHtml(j.message_type)}</div>
         </td>
-        <td class="px-4 py-3 text-xs text-slate-600">${escapeHtml(j.sender_name)}</td>
+        <td class="px-4 py-3 text-xs text-slate-600">
+          <div>${escapeHtml(j.sender_name)}</div>
+          ${j.sender_phone ? `<div class="text-[10px] font-mono text-slate-400">${escapeHtml(j.sender_phone)}</div>` : ''}
+        </td>
         <td class="px-4 py-3 text-xs font-mono">
           <span class="text-emerald-600 font-bold">${j.success_count}</span> / 
           <span class="text-slate-700">${j.total_groups}</span>
@@ -2361,17 +2380,107 @@ const App = {
     }
 
     try {
-      const [usersRes, auditRes] = await Promise.all([
+      const [sessionsRes, usersRes, auditRes] = await Promise.all([
+        API.getAllWhatsAppSessions(),
         API.getUsers(),
         API.getAuditLogs({ limit: 50 })
       ]);
+      this.state.waSessions = sessionsRes.sessions || [];
       this.state.usersList = usersRes.users || [];
       this.state.auditLogs = auditRes.logs || [];
+      this.renderWaSessionsTable(this.state.waSessions);
       this.renderUsersTable(this.state.usersList);
       this.renderAuditTable(this.state.auditLogs);
     } catch (err) {
       this.showToast('Failed to load user management: ' + err.message, 'error');
     }
+  },
+
+  async loadWaSessions() {
+    if (this.state.user?.role !== 'admin') return;
+    try {
+      const res = await API.getAllWhatsAppSessions();
+      this.state.waSessions = res.sessions || [];
+      this.renderWaSessionsTable(this.state.waSessions);
+    } catch (err) {
+      this.showToast('Failed to refresh sessions: ' + err.message, 'error');
+    }
+  },
+
+  renderWaSessionsTable(sessions) {
+    const tbody = document.getElementById('wa-sessions-table-body');
+    if (!tbody) return;
+
+    if (!sessions || sessions.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="5" class="py-8 text-center text-slate-400">No user accounts found.</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = sessions.map(s => {
+      let badgeHtml = `<span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-600">Offline</span>`;
+      if (s.simulationMode) {
+        badgeHtml = `<span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200">Simulation</span>`;
+      } else if (s.status === 'connected') {
+        badgeHtml = `<span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">Connected ✓</span>`;
+      } else if (s.status === 'qr_ready') {
+        badgeHtml = `<span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200">QR Ready</span>`;
+      } else if (s.status === 'connecting') {
+        badgeHtml = `<span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200">Connecting...</span>`;
+      }
+
+      const canDisconnect = s.status !== 'disconnected' || s.hasSavedSession;
+      return `
+        <tr class="hover:bg-slate-50 transition border-b border-slate-100">
+          <td class="px-4 py-3">
+            <div class="font-semibold text-slate-800 text-sm">${escapeHtml(s.displayName)}</div>
+            <div class="text-[11px] font-mono text-slate-400">@${escapeHtml(s.username)} • ${escapeHtml((s.role || 'user').toUpperCase())}</div>
+          </td>
+          <td class="px-4 py-3">${badgeHtml}</td>
+          <td class="px-4 py-3 font-mono text-xs text-slate-700">
+            ${s.connectedUser ? `+${escapeHtml(s.connectedUser)}` : (s.hasSavedSession ? '<span class="text-slate-400">Saved session (Offline)</span>' : '<span class="text-slate-300">-</span>')}
+          </td>
+          <td class="px-4 py-3 text-xs font-mono text-slate-600">
+            ${s.dbGroupsCount || 0} DB${s.cachedGroupsCount ? ` (${s.cachedGroupsCount} live)` : ''}
+          </td>
+          <td class="px-4 py-3 text-right">
+            ${
+              canDisconnect
+                ? `<button type="button" data-action="admin-disconnect-session" data-user-id="${s.userId}" data-user-label="${escapeHtml(s.displayName)}" class="px-3 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-lg text-xs font-bold transition cursor-pointer">Disconnect</button>`
+                : '<span class="text-xs text-slate-300">No Session</span>'
+            }
+          </td>
+        </tr>
+      `;
+    }).join('');
+  },
+
+  adminDisconnectSession(userId, label) {
+    this.openConfirmModal(
+      'Disconnect User WhatsApp Session',
+      `Force disconnect WhatsApp and clear saved session credentials for "${label}" (User #${userId})?`,
+      async () => {
+        try {
+          const res = await API.adminDisconnectSession(userId);
+          this.showToast(res.message, 'success');
+          if (res.sessions) {
+            this.state.waSessions = res.sessions;
+            this.renderWaSessionsTable(this.state.waSessions);
+          } else {
+            this.loadWaSessions();
+          }
+          if (userId === this.state.user?.id) {
+            this.state.waStatus.status = 'disconnected';
+            this.state.waStatus.connectedUser = null;
+            this.state.waStatus.qrCode = null;
+            this.updateWaStatusBadge();
+            this.updateQrModal();
+          }
+        } catch (err) {
+          this.showToast(err.message, 'error');
+        }
+      },
+      'Disconnect Session'
+    );
   },
 
   renderUsersTable(users) {

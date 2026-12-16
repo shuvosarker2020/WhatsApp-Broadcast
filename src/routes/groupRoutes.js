@@ -7,12 +7,13 @@ const baileysManager = require('../whatsapp/baileysManager');
 const { cleanText, logAuditEvent } = require('../utils/security');
 const fs = require('fs');
 
-// GET /api/groups: List groups with search and pagination (or all for selection)
+// GET /api/groups: List ONLY this user's own groups with search and pagination
 router.get('/', requireAuth, (req, res) => {
   const { search, category, all, limit = 50, offset = 0 } = req.query;
+  const userId = req.user.id;
 
-  let query = 'SELECT id, group_name, group_jid, category, is_active, created_at FROM group_contacts WHERE is_active = 1';
-  const params = [];
+  let query = 'SELECT id, group_name, group_jid, category, is_active, created_at FROM group_contacts WHERE user_id = ? AND is_active = 1';
+  const params = [userId];
 
   if (search) {
     query += ' AND group_name LIKE ?';
@@ -34,8 +35,8 @@ router.get('/', requireAuth, (req, res) => {
   const groups = db.prepare(query).all(...params);
 
   // Total count
-  let countQuery = 'SELECT COUNT(*) as total FROM group_contacts WHERE is_active = 1';
-  const countParams = [];
+  let countQuery = 'SELECT COUNT(*) as total FROM group_contacts WHERE user_id = ? AND is_active = 1';
+  const countParams = [userId];
   if (search) {
     countQuery += ' AND group_name LIKE ?';
     countParams.push(`%${search.trim()}%`);
@@ -46,8 +47,8 @@ router.get('/', requireAuth, (req, res) => {
   }
   const total = db.prepare(countQuery).get(...countParams).total;
 
-  // Distinct categories
-  const categories = db.prepare('SELECT DISTINCT category FROM group_contacts WHERE category IS NOT NULL ORDER BY category ASC').all().map(r => r.category);
+  // Distinct categories for this user
+  const categories = db.prepare('SELECT DISTINCT category FROM group_contacts WHERE user_id = ? AND category IS NOT NULL ORDER BY category ASC').all(userId).map(r => r.category);
 
   res.json({
     success: true,
@@ -57,7 +58,7 @@ router.get('/', requireAuth, (req, res) => {
   });
 });
 
-// POST /api/groups: Add a single group
+// POST /api/groups: Add a single group for this user
 router.post('/', requireAuth, (req, res) => {
   const { groupName, groupJid, category } = req.body;
 
@@ -71,10 +72,10 @@ router.post('/', requireAuth, (req, res) => {
 
   try {
     const stmt = db.prepare(`
-      INSERT INTO group_contacts (group_name, group_jid, category)
-      VALUES (?, ?, ?)
+      INSERT INTO group_contacts (user_id, group_name, group_jid, category)
+      VALUES (?, ?, ?, ?)
     `);
-    const result = stmt.run(cleanName, cleanJid, cleanCat);
+    const result = stmt.run(req.user.id, cleanName, cleanJid, cleanCat);
 
     res.json({
       success: true,
@@ -87,25 +88,25 @@ router.post('/', requireAuth, (req, res) => {
 });
 
 /**
- * Match existing groups by JID or case-insensitive name (prioritizing live WhatsApp JIDs)
+ * Match existing groups by JID or case-insensitive name within THIS user's own groups
  * and insert any remaining new group names inside a single transaction.
  */
-function upsertGroupLines(lines, defaultCategory) {
-  const findByJid = db.prepare('SELECT id, group_jid FROM group_contacts WHERE group_jid = ? LIMIT 1');
+function upsertGroupLines(userId, lines, defaultCategory) {
+  const findByJid = db.prepare('SELECT id, group_jid FROM group_contacts WHERE user_id = ? AND group_jid = ? LIMIT 1');
   const findByName = db.prepare(`
     SELECT id, group_jid FROM group_contacts
-    WHERE group_name = ? COLLATE NOCASE AND is_active = 1
+    WHERE user_id = ? AND group_name = ? COLLATE NOCASE AND is_active = 1
     ORDER BY (group_jid IS NOT NULL) DESC, id ASC
     LIMIT 1
   `);
   const updateExistingById = db.prepare(`
     UPDATE group_contacts
     SET group_jid = COALESCE(?, group_jid), updated_at = CURRENT_TIMESTAMP
-    WHERE id = ?
+    WHERE id = ? AND user_id = ?
   `);
   const insertStmt = db.prepare(`
-    INSERT INTO group_contacts (group_name, group_jid, category)
-    VALUES (?, ?, ?)
+    INSERT INTO group_contacts (user_id, group_name, group_jid, category)
+    VALUES (?, ?, ?, ?)
   `);
 
   let addedCount = 0;
@@ -133,14 +134,14 @@ function upsertGroupLines(lines, defaultCategory) {
       const cleanedName = cleanText(name);
       if (!cleanedName) continue;
 
-      let existing = jid ? findByJid.get(jid) : null;
+      let existing = jid ? findByJid.get(userId, jid) : null;
       if (!existing) {
-        existing = findByName.get(cleanedName);
+        existing = findByName.get(userId, cleanedName);
       }
 
       if (existing) {
         if (jid && !existing.group_jid) {
-          updateExistingById.run(jid, existing.id);
+          updateExistingById.run(jid, existing.id, userId);
         }
         matchedCount++;
         if (!seenIds.has(existing.id)) {
@@ -148,7 +149,7 @@ function upsertGroupLines(lines, defaultCategory) {
           groupIds.push(existing.id);
         }
       } else {
-        const r = insertStmt.run(cleanedName, jid, cat);
+        const r = insertStmt.run(userId, cleanedName, jid, cat);
         addedCount++;
         const insertedId = Number(r.lastInsertRowid);
         if (insertedId && !seenIds.has(insertedId)) {
@@ -179,7 +180,7 @@ router.post('/import', requireAuth, upload.single('groupsFile'), (req, res) => {
     }
 
     const defaultCategory = req.body.category ? cleanText(req.body.category) : 'Imported';
-    const { addedCount, matchedCount, groupIds } = upsertGroupLines(lines, defaultCategory);
+    const { addedCount, matchedCount, groupIds } = upsertGroupLines(req.user.id, lines, defaultCategory);
     fs.unlinkSync(req.file.path);
 
     logAuditEvent(req.user.id, req.user.username, 'GROUPS_IMPORTED', `Imported ${addedCount} new, matched ${matchedCount} existing from ${req.file.originalname}`, req.ip);
@@ -198,11 +199,11 @@ router.post('/import', requireAuth, upload.single('groupsFile'), (req, res) => {
   }
 });
 
-// POST /api/groups/sync: Sync participating groups directly from WhatsApp Web (ADMIN ONLY)
-router.post('/sync', requireAdmin, async (req, res) => {
+// POST /api/groups/sync: Sync participating groups directly from THIS user's own WhatsApp session
+router.post('/sync', requireAuth, async (req, res) => {
   try {
-    const groups = await baileysManager.syncParticipatingGroups();
-    logAuditEvent(req.user.id, req.user.username, 'GROUPS_SYNCED', `Synced ${groups.length} live WhatsApp groups`, req.ip);
+    const groups = await baileysManager.syncParticipatingGroups(req.user.id);
+    logAuditEvent(req.user.id, req.user.username, 'GROUPS_SYNCED', `Synced ${groups.length} live WhatsApp groups for user #${req.user.id}`, req.ip);
     res.json({
       success: true,
       message: `Successfully synced ${groups.length} groups from WhatsApp.`,
@@ -216,7 +217,7 @@ router.post('/sync', requireAdmin, async (req, res) => {
   }
 });
 
-// POST /api/groups/quick-paste: Quick import/match from raw pasted text (multiline)
+// POST /api/groups/quick-paste: Quick import/match from raw pasted text for this user
 router.post('/quick-paste', requireAuth, (req, res) => {
   const { text, category } = req.body;
 
@@ -232,7 +233,7 @@ router.post('/quick-paste', requireAuth, (req, res) => {
 
   try {
     const defaultCategory = category ? cleanText(category) : 'Pasted';
-    const { addedCount, matchedCount, groupIds } = upsertGroupLines(lines, defaultCategory);
+    const { addedCount, matchedCount, groupIds } = upsertGroupLines(req.user.id, lines, defaultCategory);
     logAuditEvent(req.user.id, req.user.username, 'GROUPS_PASTED', `Matched ${matchedCount} existing and added ${addedCount} new pasted groups`, req.ip);
 
     res.json({
@@ -247,8 +248,8 @@ router.post('/quick-paste', requireAuth, (req, res) => {
   }
 });
 
-// PUT /api/groups/:id: Update existing group (ADMIN ONLY)
-router.put('/:id', requireAdmin, (req, res) => {
+// PUT /api/groups/:id: Update existing group owned by this user
+router.put('/:id', requireAuth, (req, res) => {
   const targetId = parseInt(req.params.id, 10);
   const { groupName, groupJid, category } = req.body;
 
@@ -261,11 +262,15 @@ router.put('/:id', requireAdmin, (req, res) => {
   const cleanJid = groupJid ? groupJid.trim() : null;
 
   try {
-    db.prepare(`
+    const result = db.prepare(`
       UPDATE group_contacts
       SET group_name = ?, group_jid = ?, category = ?, updated_at = CURRENT_TIMESTAMP
-      WHERE id = ?
-    `).run(cleanName, cleanJid, cleanCat, targetId);
+      WHERE id = ? AND user_id = ?
+    `).run(cleanName, cleanJid, cleanCat, targetId, req.user.id);
+
+    if (result.changes === 0) {
+      return res.status(404).json({ success: false, message: 'Group not found in your directory.' });
+    }
 
     res.json({ success: true, message: 'Group updated successfully.' });
   } catch (err) {
@@ -273,9 +278,13 @@ router.put('/:id', requireAdmin, (req, res) => {
   }
 });
 
-// DELETE /api/groups/:id: Delete group (ADMIN ONLY)
-router.delete('/:id', requireAdmin, (req, res) => {
-  db.prepare('DELETE FROM group_contacts WHERE id = ?').run(req.params.id);
+// DELETE /api/groups/:id: Delete group owned by this user
+router.delete('/:id', requireAuth, (req, res) => {
+  const targetId = parseInt(req.params.id, 10);
+  const result = db.prepare('DELETE FROM group_contacts WHERE id = ? AND user_id = ?').run(targetId, req.user.id);
+  if (result.changes === 0) {
+    return res.status(404).json({ success: false, message: 'Group not found in your directory.' });
+  }
   res.json({ success: true, message: 'Group removed.' });
 });
 

@@ -125,7 +125,7 @@ app.get('/api/health', (req, res) => {
       status: 'ok',
       version: appVersion,
       environment: config.nodeEnv,
-      whatsappStatus: baileysManager.status,
+      activeWhatsappSessions: Array.from(baileysManager.sessions.values()).filter(s => s.status === 'connected').length,
       uptimeSeconds: Math.round(process.uptime())
     });
   } catch (err) {
@@ -173,14 +173,11 @@ io.on('connection', (socket) => {
   socket.join(`role:${user.role}`);
   logger.debug(`[Socket.IO] Authenticated client connected: ${socket.id} (${user.username}/${user.role})`);
 
-  // Send initial WhatsApp status (only admins receive QR data URLs)
-  socket.emit('wa:status', {
-    status: baileysManager.status,
-    qrCode: user.role === 'admin' ? baileysManager.qrCodeDataUrl : null,
-    connectedUser: baileysManager.connectedUser,
-    simulationMode: baileysManager.simulationMode,
-    groupsCount: baileysManager.cachedGroups.size
-  });
+  // Send only this user's own WhatsApp status (admins also get full multi-session overview)
+  socket.emit('wa:status', baileysManager.getUserStatusPayload(user.id, user.role === 'admin'));
+  if (user.role === 'admin') {
+    socket.emit('wa:sessions', baileysManager.listAllSessions());
+  }
 
   socket.on('disconnect', () => {
     logger.debug(`[Socket.IO] Client disconnected: ${socket.id}`);
@@ -212,19 +209,13 @@ server.listen(config.port, config.host, () => {
   // Start automated daily backup scheduler
   backupManager.startAutoBackupSchedule();
 
-  // If a WhatsApp session folder already exists and has creds, try to resume
-  const credsFile = path.join(config.sessionDir, 'creds.json');
-  if (fs.existsSync(credsFile)) {
-    logger.info('[WhatsApp] Existing session found. Initializing auto-reconnect...');
-    baileysManager.initialize().catch(err => {
-      logger.warn('[WhatsApp] Auto-reconnect failed', err);
-    });
-  } else {
-    logger.info('[WhatsApp] No active session. Ready for QR linking from dashboard.');
-  }
+  // Resume all active saved per-user WhatsApp sessions
+  baileysManager.initializeExistingSessions().catch(err => {
+    logger.warn('[WhatsApp] Error resuming saved sessions:', err);
+  });
 });
 
-// Graceful Shutdown (PM2 / Docker / systemd safe WAL flush without losing WhatsApp session)
+// Graceful Shutdown (PM2 / Docker / systemd safe WAL flush without losing WhatsApp sessions)
 let shuttingDown = false;
 function gracefulShutdown(signal) {
   if (shuttingDown) return;
@@ -232,7 +223,7 @@ function gracefulShutdown(signal) {
   logger.info(`[Server] Received ${signal}. Shutting down gracefully...`);
 
   backupManager.stopAutoBackupSchedule();
-  baileysManager.shutdown();
+  baileysManager.shutdownAll();
   io.close();
 
   server.close(() => {
