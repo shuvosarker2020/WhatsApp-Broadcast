@@ -235,6 +235,16 @@ server.listen(config.port, config.host, () => {
 
 // Graceful Shutdown (PM2 / Docker / systemd safe WAL flush without losing WhatsApp sessions)
 let shuttingDown = false;
+function closeDbSafely() {
+  try {
+    db.pragma('wal_checkpoint(TRUNCATE)');
+    db.close();
+    logger.info('[Server] SQLite WAL checkpointed and closed.');
+  } catch (e) {
+    logger.warn('[Server] Error closing database during shutdown:', e.message);
+  }
+}
+
 function gracefulShutdown(signal) {
   if (shuttingDown) return;
   shuttingDown = true;
@@ -244,22 +254,50 @@ function gracefulShutdown(signal) {
   baileysManager.shutdownAll();
   io.close();
 
-  server.close(() => {
-    try {
-      db.pragma('wal_checkpoint(TRUNCATE)');
-      db.close();
-      logger.info('[Server] SQLite WAL checkpointed and closed.');
-    } catch (e) {
-      logger.warn('[Server] Error closing database during shutdown:', e.message);
-    }
+  if (server.listening) {
+    server.close(() => {
+      closeDbSafely();
+      process.exit(0);
+    });
+  } else {
+    closeDbSafely();
     process.exit(0);
-  });
+  }
 
   setTimeout(() => {
     logger.warn('[Server] Forced exit after shutdown timeout.');
     process.exit(1);
   }, 8000).unref();
 }
+
+const TRANSIENT_NET_ERRORS = new Set([
+  'ECONNABORTED',
+  'ECONNRESET',
+  'EPIPE',
+  'ETIMEDOUT',
+  'ENOTFOUND',
+  'EHOSTUNREACH',
+  'ENETUNREACH'
+]);
+
+process.on('unhandledRejection', (reason) => {
+  const code = reason?.code || reason?.cause?.code;
+  if (code && TRANSIENT_NET_ERRORS.has(code)) {
+    logger.warn(`[Network] Suppressed transient WebSocket/socket rejection (${code}): ${reason.message || reason}`);
+    return;
+  }
+  logger.error('[Process] Unhandled Promise Rejection:', reason);
+});
+
+process.on('uncaughtException', (err) => {
+  const code = err?.code || err?.cause?.code;
+  if (code && TRANSIENT_NET_ERRORS.has(code)) {
+    logger.warn(`[Network] Suppressed transient socket exception (${code}): ${err.message || err}`);
+    return;
+  }
+  logger.error('[Process] Fatal Uncaught Exception:', err);
+  gracefulShutdown('UNCAUGHT_EXCEPTION');
+});
 
 process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
 process.on('SIGINT', () => gracefulShutdown('SIGINT'));

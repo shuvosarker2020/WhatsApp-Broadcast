@@ -2,6 +2,10 @@
 
 All notable changes to **WhatsBroadcast Enterprise** are tracked here and tagged in GitHub (`vX.Y.Z`).
 
+## [1.0.6] - 2026-12-24
+### Fixed
+- Prevented Baileys WebSocket disconnects (`write ECONNABORTED` / `ECONNRESET` / `EPIPE` in `ws` `Sender.sendFrame`) from crashing Node (`server.js` + `baileysManager.js`) by attaching socket `'error'` listeners and suppressing transient network socket errors in `unhandledRejection` / `uncaughtException`.
+
 ## [1.0.5] - 2026-12-16
 ### Added & Fixed
 - Added **Per-User Template, `.txt`, Image & Document Mapping** (`template_assignments` table + Admin **Map to Users** checkboxes & **`📄 Load .txt`** upload in Create / Edit / Save Template modals + card assignment badges).

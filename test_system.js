@@ -44,7 +44,10 @@ async function runTests() {
     if (landing.status !== 200 || !landing.text.includes('WhatsBroadcast')) {
       throw new Error(`Landing page test failed: status ${landing.status}`);
     }
-    console.log('✓ Healthcheck & Landing Page loaded successfully.');
+    if (process.listenerCount('unhandledRejection') < 1 || process.listenerCount('uncaughtException') < 1) {
+      throw new Error('Process stability handlers (unhandledRejection / uncaughtException) are not registered.');
+    }
+    console.log('✓ Healthcheck, Landing Page & process stability handlers verified.');
 
     // 1b. Security checks: unauthenticated uploads & demo auto-login must be blocked in production mode
     if (process.env.ENABLE_DEMO_LOGIN !== 'true') {

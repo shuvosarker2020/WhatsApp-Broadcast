@@ -362,6 +362,18 @@ class WhatsAppUserSession {
 
         this.sock = currentSock;
 
+        // Attach defensive error listeners to Baileys WebSocket & underlying TCP socket so transient drops never crash Node
+        if (currentSock.ws && typeof currentSock.ws.on === 'function') {
+          currentSock.ws.on('error', (wsErr) => {
+            logger.warn(`[WhatsApp User #${this.userId}] WebSocket error: ${wsErr?.code || wsErr?.message || wsErr}`);
+          });
+          if (currentSock.ws.socket && typeof currentSock.ws.socket.on === 'function') {
+            currentSock.ws.socket.on('error', (sockErr) => {
+              logger.warn(`[WhatsApp User #${this.userId}] TCP socket error: ${sockErr?.code || sockErr?.message || sockErr}`);
+            });
+          }
+        }
+
         currentSock.ev.on('creds.update', saveCreds);
 
         currentSock.ev.on('groups.update', (updates) => {
