@@ -188,6 +188,8 @@ Track every change and release cleanly in GitHub:
 
 ## 📱 How to Use
 
+> 📖 **Full Step-by-Step Operating Manual**: See **[USER_GUIDE.md](./USER_GUIDE.md)** for detailed desktop & mobile instructions covering Normal Users, Admin `.txt`/image/document user mapping, multi-session QR pairing, history CSV exports, and backups.
+
 ### Linking WhatsApp:
 1. Log in to the dashboard as `admin`.
 2. Click the **WhatsApp Status Pill** in the top navigation bar.
