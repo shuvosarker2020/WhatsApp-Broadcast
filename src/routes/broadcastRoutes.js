@@ -7,6 +7,7 @@ const { broadcastLimiter } = require('../middleware/rateLimiter');
 const upload = require('../middleware/upload');
 const broadcastQueue = require('../queue/broadcastQueue');
 const { cleanText, logAuditEvent, sanitizeFilename } = require('../utils/security');
+const { parseDirectRecipientInput } = require('../utils/phone');
 
 function parseOptionalNonNegativeInt(val) {
   if (val === undefined || val === null || val === '') return undefined;
@@ -33,7 +34,7 @@ function parseIdArray(rawVal) {
   ));
 }
 
-function resolveUserTargetRecipients(userId, groupIds, contactIds) {
+function resolveUserTargetRecipients(userId, groupIds, directNumbers, countryCode = '') {
   const targetList = [];
 
   if (groupIds.length > 0) {
@@ -55,33 +56,34 @@ function resolveUserTargetRecipients(userId, groupIds, contactIds) {
     }
   }
 
-  if (contactIds.length > 0) {
-    const placeholders = contactIds.map(() => '?').join(',');
-    const contacts = db.prepare(`
-      SELECT id, contact_name, phone_number, contact_jid
-      FROM individual_contacts
-      WHERE user_id = ? AND is_active = 1 AND id IN (${placeholders})
-    `).all(userId, ...contactIds);
-
-    for (const c of contacts) {
-      targetList.push({
-        id: c.id,
-        recipientType: 'individual',
-        name: c.contact_name,
-        jid: c.contact_jid || `${c.phone_number}@s.whatsapp.net`,
-        phone: c.phone_number
-      });
-    }
+  const { recipients: parsedIndividuals, invalidEntries } = parseDirectRecipientInput(directNumbers, countryCode);
+  if (invalidEntries.length > 0) {
+    throw new Error(`Invalid WhatsApp phone number(s): ${invalidEntries.slice(0, 3).join(', ')}. Include country code (7-15 digits) or set Country Code.`);
   }
 
-  return targetList;
+  for (const ind of parsedIndividuals) {
+    targetList.push(ind);
+  }
+
+  return {
+    targetList,
+    groupCount: targetList.filter(t => t.recipientType === 'group').length,
+    individualCount: parsedIndividuals.length
+  };
 }
 
 // POST /api/broadcast/start: Enqueue a broadcast job
-// Strict security: User provides ONLY templateId and owned groupIds / contactIds. No message text accepted!
+// Strict security: User selects owned groups and/or direct WhatsApp phone numbers + assigned templateId. No message text accepted!
 router.post('/start', requireAuth, broadcastLimiter, async (req, res) => {
   try {
-    const { templateId, groupIds: rawGroupIds, contactIds: rawContactIds, delayMs, concurrency } = req.body;
+    const {
+      templateId,
+      groupIds: rawGroupIds,
+      directNumbers,
+      countryCode,
+      delayMs,
+      concurrency
+    } = req.body;
 
     if (!templateId) {
       return res.status(400).json({ success: false, message: 'Template ID is required.' });
@@ -100,16 +102,18 @@ router.post('/start', requireAuth, broadcastLimiter, async (req, res) => {
     }
 
     const groupIds = parseIdArray(rawGroupIds);
-    const contactIds = parseIdArray(rawContactIds);
+    const { targetList, groupCount, individualCount } = resolveUserTargetRecipients(
+      req.user.id,
+      groupIds,
+      directNumbers,
+      countryCode
+    );
 
-    if (groupIds.length === 0 && contactIds.length === 0) {
-      return res.status(400).json({ success: false, message: 'Please select at least one WhatsApp group or individual contact.' });
-    }
-
-    // Fetch strictly this user's own groups & individual contacts from DB
-    const targetList = resolveUserTargetRecipients(req.user.id, groupIds, contactIds);
     if (targetList.length === 0) {
-      return res.status(400).json({ success: false, message: 'No valid groups or contacts found for the selected IDs.' });
+      return res.status(400).json({
+        success: false,
+        message: 'Please select at least one WhatsApp group or enter at least one WhatsApp phone number.'
+      });
     }
 
     // Enqueue job
@@ -125,7 +129,7 @@ router.post('/start', requireAuth, broadcastLimiter, async (req, res) => {
       req.user.id,
       req.user.username,
       'BROADCAST_STARTED',
-      `Job #${jobState.id}: Template #${templateId} dispatched to ${targetList.length} recipients (${groupIds.length} groups, ${contactIds.length} individuals)`,
+      `Job #${jobState.id}: Template #${templateId} dispatched to ${targetList.length} recipients (${groupCount} groups, ${individualCount} numbers)`,
       req.ip
     );
 
@@ -149,14 +153,31 @@ router.post('/start', requireAuth, broadcastLimiter, async (req, res) => {
 // POST /api/broadcast/launch-direct: Admin / Direct broadcast with custom text, images, docs, videos, or audio (ADMIN ONLY)
 router.post('/launch-direct', requireAdmin, broadcastLimiter, upload.single('mediaFile'), async (req, res) => {
   try {
-    const { title, messageType = 'text', contentText, groupIds: rawGroupIds, contactIds: rawContactIds, delayMs, concurrency } = req.body;
+    const {
+      title,
+      messageType = 'text',
+      contentText,
+      groupIds: rawGroupIds,
+      directNumbers,
+      countryCode,
+      delayMs,
+      concurrency
+    } = req.body;
 
     const groupIds = parseIdArray(rawGroupIds);
-    const contactIds = parseIdArray(rawContactIds);
+    const { targetList, groupCount, individualCount } = resolveUserTargetRecipients(
+      req.user.id,
+      groupIds,
+      directNumbers,
+      countryCode
+    );
 
-    if (groupIds.length === 0 && contactIds.length === 0) {
+    if (targetList.length === 0) {
       if (req.file) fs.unlinkSync(req.file.path);
-      return res.status(400).json({ success: false, message: 'Please select at least one WhatsApp group or individual contact.' });
+      return res.status(400).json({
+        success: false,
+        message: 'Please select at least one WhatsApp group or enter at least one WhatsApp phone number.'
+      });
     }
 
     if (!['text', 'image', 'document', 'video', 'audio'].includes(messageType)) {
@@ -192,15 +213,6 @@ router.post('/launch-direct', requireAdmin, broadcastLimiter, upload.single('med
       if (!contentText || !contentText.trim()) {
         return res.status(400).json({ success: false, message: 'Message text content cannot be empty.' });
       }
-    }
-
-    // Validate target recipients owned by this admin BEFORE creating template record
-    const targetList = resolveUserTargetRecipients(req.user.id, groupIds, contactIds);
-    if (targetList.length === 0) {
-      if (req.file && fs.existsSync(req.file.path)) {
-        try { fs.unlinkSync(req.file.path); } catch (_) {}
-      }
-      return res.status(400).json({ success: false, message: 'No valid groups or contacts found for the selected IDs.' });
     }
 
     const cleanTitle = title ? cleanText(title) : `Quick Broadcast - ${new Date().toLocaleDateString()}`;
@@ -239,7 +251,7 @@ router.post('/launch-direct', requireAdmin, broadcastLimiter, upload.single('med
       req.user.id,
       req.user.username,
       'DIRECT_BROADCAST_STARTED',
-      `Job #${jobState.id}: Direct ${messageType} dispatched to ${targetList.length} recipients`,
+      `Job #${jobState.id}: Direct ${messageType} dispatched to ${targetList.length} recipients (${groupCount} groups, ${individualCount} numbers)`,
       req.ip
     );
 

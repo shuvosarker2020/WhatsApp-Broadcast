@@ -196,51 +196,11 @@ const API = {
     });
   },
 
-  // Individual Contacts Endpoints
-  async getContacts(params = {}) {
-    const query = new URLSearchParams(params).toString();
-    return await this.request(`/api/contacts?${query}`);
-  },
-
-  async addContact(contactData) {
-    return await this.request('/api/contacts', {
-      method: 'POST',
-      body: JSON.stringify(contactData)
-    });
-  },
-
-  async quickPasteContacts(text, category, countryCode = '') {
-    return await this.request('/api/contacts/quick-paste', {
-      method: 'POST',
-      body: JSON.stringify({ text, category, countryCode })
-    });
-  },
-
-  async updateContact(id, contactData) {
-    return await this.request(`/api/contacts/${id}`, {
-      method: 'PUT',
-      body: JSON.stringify(contactData)
-    });
-  },
-
-  async importContacts(formData) {
-    return await this.request('/api/contacts/import', {
-      method: 'POST',
-      body: formData
-    });
-  },
-
-  async deleteContact(id) {
-    return await this.request(`/api/contacts/${id}`, {
-      method: 'DELETE'
-    });
-  },
-
   // Broadcast Endpoints
-  async startBroadcast(templateId, groupIds, delayMs, concurrency, contactIds = []) {
+  async startBroadcast(templateId, groupIds, delayMs, concurrency, directNumbers = '', countryCode = '') {
     return await this.request('/api/broadcast/start', {
       method: 'POST',
-      body: JSON.stringify({ templateId, groupIds, contactIds, delayMs, concurrency })
+      body: JSON.stringify({ templateId, groupIds, directNumbers, countryCode, delayMs, concurrency })
     });
   },
 

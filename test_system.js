@@ -357,80 +357,73 @@ async function runTests() {
     }
     console.log('✓ Strict per-user .txt + image template mapping, /uploads protection & active job isolation verified.');
 
-    // 12. Test Individual Multiple Users Messaging (Contacts API, Phone Normalization, Isolation & Dual-Target Broadcast)
-    console.log('Testing individual multiple users contacts API, isolation & combined group+user broadcast...');
-    const badContactRes = await request('/api/contacts', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${userToken}` },
-      body: JSON.stringify({ contactName: 'Invalid', phoneNumber: 'not-a-phone' })
-    });
-    if (badContactRes.status !== 400) {
-      throw new Error(`Expected 400 on invalid phone number, got ${badContactRes.status}`);
-    }
+    // 12. Test Direct Individual / Multiple WhatsApp Numbers Messaging (No Separate Contacts Tab/DB Required)
+    console.log('Testing direct individual/multiple WhatsApp numbers input, normalization & combined broadcast...');
 
-    const addContactRes = await request('/api/contacts', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${userToken}` },
-      body: JSON.stringify({ contactName: 'Direct VIP 1', phoneNumber: '+880 1711-000001', category: 'VIP' })
-    });
-    if (!addContactRes.ok || !addContactRes.json.contactId) {
-      throw new Error(`Single contact add failed: ${JSON.stringify(addContactRes.json)}`);
-    }
-
-    const pasteContactsRes = await request('/api/contacts/quick-paste', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${userToken}` },
-      body: JSON.stringify({
-        text: '+8801711000002\nAlice Rahman, 01711000003, VIP\nBob Karim | +1 415 555 0199\nbad-line',
-        category: 'Customers',
-        countryCode: '880'
-      })
-    });
-    if (!pasteContactsRes.ok || pasteContactsRes.json.addedCount !== 3 || pasteContactsRes.json.skippedInvalidCount !== 1) {
-      throw new Error(`Quick-paste contacts failed: ${JSON.stringify(pasteContactsRes.json)}`);
-    }
-
-    const csvImportForm = new FormData();
-    csvImportForm.append('category', 'ImportedCSV');
-    csvImportForm.append('countryCode', '880');
-    csvImportForm.append('contactsFile', new Blob(['Name,Phone,Category\nCarol Diaz,+8801711000004,Leads\n01711000005,Dan Lee,Leads'], { type: 'text/csv' }), 'users.csv');
-    const importContactsRes = await request('/api/contacts/import', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${userToken}` },
-      body: csvImportForm
-    });
-    if (!importContactsRes.ok || importContactsRes.json.addedCount !== 2) {
-      throw new Error(`Import CSV contacts failed: ${JSON.stringify(importContactsRes.json)}`);
-    }
-
-    const user2ContactsRes = await request('/api/contacts?all=true', { headers: { Authorization: `Bearer ${userToken}` } });
-    const user3ContactsRes = await request('/api/contacts?all=true', { headers: { Authorization: `Bearer ${user3Token}` } });
-    if (!user2ContactsRes.ok || user2ContactsRes.json.contacts.length !== 6 || user3ContactsRes.json.contacts.length !== 0) {
-      throw new Error(`Contacts isolation check failed: u2=${user2ContactsRes.json.contacts?.length}, u3=${user3ContactsRes.json.contacts?.length}`);
-    }
-
-    // Re-enable simulation mode for normal user #2 (was reset on earlier disconnect/test? Ensure simulation is ON)
+    // Re-enable simulation mode for normal user #2
     await request('/api/whatsapp/simulation', {
       method: 'POST',
       headers: { Authorization: `Bearer ${adminToken}` },
       body: JSON.stringify({ enabled: true, userId: normalUserId })
     });
 
-    // Dispatch to 1 Group + 3 Individual Users in a single broadcast
-    const selectedContactIds = pasteContactsRes.json.contactIds;
+    // Reject invalid direct phone number
+    const badDirectRes = await request('/api/broadcast/start', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${userToken}` },
+      body: JSON.stringify({
+        templateId,
+        groupIds: [],
+        directNumbers: 'not-a-valid-phone'
+      })
+    });
+    if (badDirectRes.status !== 400) {
+      throw new Error(`Expected 400 on invalid direct phone number, got ${badDirectRes.status}`);
+    }
+
+    // Dispatch ONLY to multiple direct WhatsApp numbers (0 groups selected) using comma + newline + "Name, Phone" + countryCode
+    const numbersOnlyRes = await request('/api/broadcast/start', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${userToken}` },
+      body: JSON.stringify({
+        templateId,
+        groupIds: [],
+        directNumbers: '+880 1711-000001, +8801711000002\nAlice Rahman, 01711000003\nBob Karim | +1 415 555 0199',
+        countryCode: '880',
+        delayMs: 0,
+        concurrency: 4
+      })
+    });
+    if (!numbersOnlyRes.ok || numbersOnlyRes.json.job.total !== 4) {
+      throw new Error(`Direct numbers-only broadcast failed: ${JSON.stringify(numbersOnlyRes.json)}`);
+    }
+    const numbersJobId = numbersOnlyRes.json.job.id;
+
+    let numbersDone = false;
+    for (let i = 0; i < 20; i++) {
+      await new Promise(r => setTimeout(r, 500));
+      const st = await request(`/api/broadcast/status/${numbersJobId}`, { headers: { Authorization: `Bearer ${userToken}` } });
+      if (st.ok && st.json.job.status === 'completed' && st.json.job.successCount === 4) {
+        numbersDone = true;
+        break;
+      }
+    }
+    if (!numbersDone) throw new Error(`Direct numbers job #${numbersJobId} did not finish cleanly.`);
+
+    // Dispatch simultaneously to 1 Group + 2 Direct Numbers in a single broadcast
     const dualBroadcastRes = await request('/api/broadcast/start', {
       method: 'POST',
       headers: { Authorization: `Bearer ${userToken}` },
       body: JSON.stringify({
         templateId,
         groupIds: [targetGroups[0]],
-        contactIds: selectedContactIds,
+        directNumbers: '+8801711000005\nCharlie <+8801711000006>',
         delayMs: 0,
-        concurrency: 4
+        concurrency: 3
       })
     });
-    if (!dualBroadcastRes.ok || dualBroadcastRes.json.job.total !== 4) {
-      throw new Error(`Dual group+individual broadcast failed: ${JSON.stringify(dualBroadcastRes.json)}`);
+    if (!dualBroadcastRes.ok || dualBroadcastRes.json.job.total !== 3) {
+      throw new Error(`Dual group+direct-number broadcast failed: ${JSON.stringify(dualBroadcastRes.json)}`);
     }
     const dualJobId = dualBroadcastRes.json.job.id;
 
@@ -448,8 +441,8 @@ async function runTests() {
     const dualLogsRes = await request(`/api/history/jobs/${dualJobId}/logs`, { headers: { Authorization: `Bearer ${adminToken}` } });
     const groupLogCount = dualLogsRes.json.logs.filter(l => l.recipient_type === 'group').length;
     const indLogCount = dualLogsRes.json.logs.filter(l => l.recipient_type === 'individual').length;
-    if (groupLogCount !== 1 || indLogCount !== 3) {
-      throw new Error(`Expected 1 group log and 3 individual logs, got group=${groupLogCount}, individual=${indLogCount}`);
+    if (groupLogCount !== 1 || indLogCount !== 2) {
+      throw new Error(`Expected 1 group log and 2 individual logs, got group=${groupLogCount}, individual=${indLogCount}`);
     }
 
     const csvRes = await request(`/api/history/export/${dualJobId}`, { headers: { Authorization: `Bearer ${adminToken}` } });
@@ -457,16 +450,17 @@ async function runTests() {
       throw new Error('CSV export missing individual recipient metadata.');
     }
 
-    // Cross-user contact tamper prevention (user3 cannot delete or target dispatcher's contacts)
-    const crossContactDel = await request(`/api/contacts/${addContactRes.json.contactId}`, {
-      method: 'DELETE',
-      headers: { Authorization: `Bearer ${user3Token}` }
+    // Ensure non-admin user STILL cannot send an unassigned template to direct numbers
+    const forbiddenDirect = await request('/api/broadcast/start', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${user3Token}` },
+      body: JSON.stringify({ templateId, groupIds: [], directNumbers: '+8801711000009' })
     });
-    if (crossContactDel.status !== 404) {
-      throw new Error(`Expected 404 when user3 tries deleting dispatcher contact, got ${crossContactDel.status}`);
+    if (forbiddenDirect.status !== 403) {
+      throw new Error(`Expected 403 when sending unassigned template to direct numbers, got ${forbiddenDirect.status}`);
     }
 
-    console.log('✓ Individual multiple users contacts API, phone parsing, cross-user isolation & dual broadcast verified.');
+    console.log('✓ Direct individual/multiple WhatsApp numbers, phone parsing, RBAC & combined dispatch verified.');
 
     console.log('\n=======================================================');
     console.log('🎉 ALL 12 MULTI-SESSION, INDIVIDUAL & SECURITY TESTS PASSED!');

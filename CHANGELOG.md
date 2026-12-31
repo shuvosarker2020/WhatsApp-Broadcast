@@ -2,6 +2,11 @@
 
 All notable changes to **WhatsBroadcast Enterprise** are tracked here and tagged in GitHub (`vX.Y.Z`).
 
+## [1.0.8] - 2026-12-31
+### Changed & Simplified
+- Replaced the `v1.0.7` separate **Individual Users** directory tab, target mode toggle, and contact modals with the clean `v1.0.6` UI plus a lightweight **Direct Individual WhatsApp Numbers** input box right inside **Step 2** (`#broadcast-direct-numbers`, `#direct-numbers-country-code`, `#direct-numbers-file-input`).
+- Removed `/api/contacts` CRUD routes and the `individual_contacts` table while preserving `parseDirectRecipientInput` (`+Phone`, comma/newline-separated multiple numbers, `Name, +Phone`, `.txt`/`.csv` upload, optional `Country Code`), live `onWhatsApp` JID verification/caching, combined group + direct-number broadcasting, and `Target Type` (`group` / `individual`) history & CSV reporting.
+
 ## [1.0.7] - 2026-12-31
 ### Added
 - Added **Individual Multiple Users (Phone Contacts) Messaging**:

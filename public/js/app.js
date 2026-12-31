@@ -24,13 +24,6 @@ const App = {
     showSelectedOnly: false,
     groupRenderLimit: 200,
     dirRenderLimit: 200,
-    targetMode: 'groups', // 'groups' | 'contacts' | 'both'
-    contacts: [],
-    contactCategories: [],
-    selectedContactIds: new Set(),
-    showSelectedContactsOnly: false,
-    contactRenderLimit: 200,
-    contactDirRenderLimit: 200,
     activeJobId: null,
     waStatus: {
       status: 'disconnected',
@@ -139,15 +132,6 @@ const App = {
         return;
       }
 
-      // 2b. Target Mode Pills (Groups / Individual Users / Both)
-      const targetModeEl = e.target.closest('[data-target-mode]');
-      if (targetModeEl) {
-        e.preventDefault();
-        const mode = targetModeEl.getAttribute('data-target-mode');
-        if (mode) this.setBroadcastTargetMode(mode);
-        return;
-      }
-
       // 3. Formatting Buttons
       const formatEl = e.target.closest('[data-format-prefix]');
       if (formatEl) {
@@ -199,39 +183,9 @@ const App = {
           this.state.dirRenderLimit = 5000;
           this.filterGroupsDirectory();
         }
-        else if (action === 'search-contacts-now') { e.preventDefault(); this.filterBroadcastContacts(); }
-        else if (action === 'clear-contact-search') { e.preventDefault(); this.clearContactSearch(); }
-        else if (action === 'select-matching-contacts') { e.preventDefault(); this.selectMatchingContacts(); }
-        else if (action === 'deselect-matching-contacts') { e.preventDefault(); this.deselectMatchingContacts(); }
-        else if (action === 'toggle-selected-contacts-only') { e.preventDefault(); this.toggleSelectedContactsOnlyFilter(); }
-        else if (action === 'select-all-contacts') { e.preventDefault(); this.selectAllContacts(); }
-        else if (action === 'deselect-all-contacts') { e.preventDefault(); this.deselectAllContacts(); }
-        else if (action === 'show-all-filtered-contacts') {
+        else if (action === 'clear-direct-numbers') {
           e.preventDefault();
-          this.state.contactRenderLimit = 5000;
-          this.filterBroadcastContacts();
-        }
-        else if (action === 'show-all-dir-contacts') {
-          e.preventDefault();
-          this.state.contactDirRenderLimit = 5000;
-          this.filterContactsDirectory();
-        }
-        else if (action === 'open-quick-paste-contacts-modal') { e.preventDefault(); this.openQuickPasteContactsModal(); }
-        else if (action === 'close-quick-paste-contacts-modal') { e.preventDefault(); this.closeQuickPasteContactsModal(); }
-        else if (action === 'open-add-contact-modal') { e.preventDefault(); this.openAddContactModal(); }
-        else if (action === 'close-add-contact-modal') { e.preventDefault(); this.closeAddContactModal(); }
-        else if (action === 'close-edit-contact-modal') { e.preventDefault(); this.closeEditContactModal(); }
-        else if (action === 'open-import-contacts-modal') { e.preventDefault(); this.openImportContactsModal(); }
-        else if (action === 'close-import-contacts-modal') { e.preventDefault(); this.closeImportContactsModal(); }
-        else if (action === 'edit-contact') {
-          e.preventDefault();
-          const id = parseInt(actionEl.getAttribute('data-id'), 10);
-          if (!isNaN(id)) this.openEditContactModal(id);
-        }
-        else if (action === 'delete-contact') {
-          e.preventDefault();
-          const id = parseInt(actionEl.getAttribute('data-id'), 10);
-          if (!isNaN(id)) this.deleteContact(id);
+          this.clearDirectNumbers();
         }
         else if (action === 'start-broadcast') { e.preventDefault(); this.launchBroadcast(); }
         else if (action === 'cancel-broadcast') { e.preventDefault(); this.cancelActiveBroadcast(); }
@@ -334,13 +288,6 @@ const App = {
         const id = parseInt(groupCb.getAttribute('data-group-id'), 10);
         if (!isNaN(id)) {
           this.toggleGroupSelection(id, groupCb);
-        }
-      }
-      const contactCb = e.target.closest('input[type="checkbox"][data-contact-id]');
-      if (contactCb) {
-        const id = parseInt(contactCb.getAttribute('data-contact-id'), 10);
-        if (!isNaN(id)) {
-          this.toggleContactSelection(id, contactCb);
         }
       }
     });
@@ -477,48 +424,20 @@ const App = {
       });
     }
 
-    // 3b. Step 2 Individual Contacts Search, Filter, Import & Directory Search
-    const contactSearch = document.getElementById('broadcast-contact-search');
-    if (contactSearch) {
-      contactSearch.addEventListener('input', () => {
-        this.state.contactRenderLimit = 200;
-        this.filterBroadcastContacts();
-      });
-      contactSearch.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') {
-          e.preventDefault();
-          this.filterBroadcastContacts();
-        }
-      });
+    // 3b. Step 2 Direct Individual WhatsApp Numbers Box
+    const directNumbersInput = document.getElementById('broadcast-direct-numbers');
+    if (directNumbersInput) {
+      directNumbersInput.addEventListener('input', () => this.updateDirectNumbersBadge());
     }
 
-    const contactCatFilter = document.getElementById('broadcast-contact-category-filter');
-    if (contactCatFilter) {
-      contactCatFilter.addEventListener('change', () => {
-        this.state.contactRenderLimit = 200;
-        this.filterBroadcastContacts();
-      });
+    const directCountryInput = document.getElementById('direct-numbers-country-code');
+    if (directCountryInput) {
+      directCountryInput.addEventListener('input', () => this.updateDirectNumbersBadge());
     }
 
-    const directContactFile = document.getElementById('import-contacts-direct-input');
-    if (directContactFile) {
-      directContactFile.addEventListener('change', (e) => this.importContactsFileDirect(e));
-    }
-
-    const contactDirSearch = document.getElementById('contacts-dir-search');
-    if (contactDirSearch) {
-      contactDirSearch.addEventListener('input', () => {
-        this.state.contactDirRenderLimit = 200;
-        this.filterContactsDirectory();
-      });
-    }
-
-    const contactDirCat = document.getElementById('contacts-dir-category-filter');
-    if (contactDirCat) {
-      contactDirCat.addEventListener('change', () => {
-        this.state.contactDirRenderLimit = 200;
-        this.filterContactsDirectory();
-      });
+    const directNumbersFile = document.getElementById('direct-numbers-file-input');
+    if (directNumbersFile) {
+      directNumbersFile.addEventListener('change', (e) => this.loadDirectNumbersFile(e));
     }
 
     // 4. Simulation Mode Toggle & Template Modal Selectors
@@ -564,10 +483,6 @@ const App = {
     bindSubmit('create-template-form', this.submitCreateTemplate);
     bindSubmit('edit-template-form', this.submitEditTemplate);
     bindSubmit('import-groups-form', this.submitImportGroups);
-    bindSubmit('quick-paste-contacts-form', this.submitQuickPasteContacts);
-    bindSubmit('add-contact-form', this.submitAddContact);
-    bindSubmit('edit-contact-form', this.submitEditContact);
-    bindSubmit('import-contacts-form', this.submitImportContacts);
     bindSubmit('create-user-form', this.submitCreateUser);
   },
 
@@ -681,14 +596,15 @@ const App = {
     this.state.groupCategories = [];
     this.state.selectedGroupIds = new Set();
     this.state.showSelectedOnly = false;
-    this.state.targetMode = 'groups';
-    this.state.contacts = [];
-    this.state.contactCategories = [];
-    this.state.selectedContactIds = new Set();
-    this.state.showSelectedContactsOnly = false;
     this.state.activeJobId = null;
     this.state.usersList = [];
     this.state.waSessions = [];
+
+    const directBox = document.getElementById('broadcast-direct-numbers');
+    if (directBox) directBox.value = '';
+    const countryBox = document.getElementById('direct-numbers-country-code');
+    if (countryBox) countryBox.value = '';
+    this.updateDirectNumbersBadge();
 
     const monitor = document.getElementById('broadcast-live-monitor');
     if (monitor) monitor.classList.add('hidden');
@@ -766,31 +682,6 @@ const App = {
       if (textarea) {
         textarea.value = String(reader.result || '').replace(/\r\n/g, '\n');
         this.showToast(`Loaded "${file.name}" into template message.`, 'success');
-      }
-    };
-    reader.readAsText(file);
-  },
-
-  importContactsFileDirect(event) {
-    const file = event.target.files?.[0];
-    if (!file) return;
-
-    const reader = new FileReader();
-    reader.onload = async (e) => {
-      const content = e.target.result || '';
-      event.target.value = '';
-      try {
-        this.showToast(`Reading ${file.name} and matching contacts...`, 'info');
-        const res = await API.quickPasteContacts(content, 'Imported');
-        this.showToast(res.message, 'success');
-
-        await this.refreshContactsData();
-        if (res.contactIds && Array.isArray(res.contactIds)) {
-          res.contactIds.forEach(id => this.state.selectedContactIds.add(id));
-        }
-        this.renderBroadcastContacts();
-      } catch (err) {
-        this.showToast(err.message, 'error');
       }
     };
     reader.readAsText(file);
@@ -877,7 +768,6 @@ const App = {
     if (tabName === 'broadcast') this.loadBroadcastView();
     if (tabName === 'templates') this.loadTemplatesView();
     if (tabName === 'groups') this.loadGroupsView();
-    if (tabName === 'contacts') this.loadContactsView();
     if (tabName === 'history') this.loadHistoryView();
     if (tabName === 'backup') this.loadBackupView();
     if (tabName === 'users') this.loadUsersView();
@@ -1133,10 +1023,9 @@ const App = {
 
   async loadBroadcastView() {
     try {
-      const [templatesRes, groupsRes, contactsRes, activeRes] = await Promise.all([
+      const [templatesRes, groupsRes, activeRes] = await Promise.all([
         API.getTemplates(),
         API.getGroups({ all: 'true' }),
-        API.getContacts({ all: 'true' }),
         API.getActiveJobs()
       ]);
 
@@ -1148,13 +1037,6 @@ const App = {
       this.populateCategoryFilters();
       this.filterBroadcastGroups();
 
-      this.state.contacts = contactsRes.contacts || [];
-      this.state.contactCategories = contactsRes.categories || [];
-      this.populateContactCategoryFilters();
-      this.filterBroadcastContacts();
-
-      this.setBroadcastTargetMode(this.state.targetMode || 'groups');
-
       if (activeRes.activeJobs && activeRes.activeJobs.length > 0) {
         this.state.activeJobId = activeRes.activeJobs[0].id;
         this.showActiveBroadcastCard(activeRes.activeJobs[0]);
@@ -1162,7 +1044,7 @@ const App = {
 
       this.updateBroadcastLivePreview();
       this.updateGroupSelectionBadges();
-      this.updateContactSelectionBadges();
+      this.updateDirectNumbersBadge();
       this.applyRolePermissions();
 
       if (this.state.user?.role !== 'admin') {
@@ -1179,37 +1061,6 @@ const App = {
     } catch (err) {
       this.showToast('Failed to load broadcast view: ' + err.message, 'error');
     }
-  },
-
-  async refreshContactsData() {
-    try {
-      const contactsRes = await API.getContacts({ all: 'true' });
-      this.state.contacts = contactsRes.contacts || [];
-      this.state.contactCategories = contactsRes.categories || [];
-      this.populateContactCategoryFilters();
-      this.filterBroadcastContacts();
-      if (this.state.currentTab === 'contacts') {
-        this.filterContactsDirectory();
-      }
-    } catch (_) {}
-  },
-
-  populateContactCategoryFilters() {
-    const categories = Array.from(new Set([
-      ...this.state.contactCategories,
-      ...this.state.contacts.map(c => c.category).filter(Boolean)
-    ])).sort();
-
-    [
-      document.getElementById('broadcast-contact-category-filter'),
-      document.getElementById('contacts-dir-category-filter')
-    ].forEach(selectEl => {
-      if (!selectEl) return;
-      const prevVal = selectEl.value || 'All';
-      selectEl.innerHTML = `<option value="All">All Categories (${this.state.contacts.length})</option>` +
-        categories.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
-      selectEl.value = categories.includes(prevVal) ? prevVal : 'All';
-    });
   },
 
   renderTemplateSelector() {
@@ -1665,55 +1516,90 @@ const App = {
     return this.matchesTextFilter([group.group_name, group.group_jid, group.category], rawQuery);
   },
 
-  matchesContactSearch(contact, rawQuery) {
-    return this.matchesTextFilter(
-      [contact.contact_name, contact.phone_number, `+${contact.phone_number}`, contact.category],
-      rawQuery
-    );
+  countDirectNumbersInput() {
+    const raw = document.getElementById('broadcast-direct-numbers')?.value || '';
+    const cc = (document.getElementById('direct-numbers-country-code')?.value || '').replace(/\D/g, '');
+    const seen = new Set();
+    const lines = raw.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+
+    const looksLikePhone = (tok) => {
+      if (!tok || /[a-zA-Z]{2,}/.test(tok.replace(/@s\.whatsapp\.net|@c\.us/gi, ''))) return false;
+      const d = tok.replace(/\D/g, '');
+      return d.length >= 7 && d.length <= 15;
+    };
+
+    const normalize = (tok) => {
+      let s = String(tok || '').split('@')[0].split(':')[0].replace(/\D/g, '');
+      if (s.startsWith('00')) s = s.slice(2);
+      if (cc && s.startsWith('0') && !s.startsWith(cc)) s = cc + s.slice(1);
+      s = s.replace(/^0+/, '');
+      return (s.length >= 7 && s.length <= 15) ? s : null;
+    };
+
+    for (const line of lines) {
+      if (/^(name|contact|contact[_\s]*name|phone|number)\s*([,;\t|].*)?$/i.test(line)) continue;
+      if (/[,;]/.test(line)) {
+        const parts = line.split(/[,;]+/).map(p => p.trim()).filter(Boolean);
+        if (parts.length > 1 && parts.every(looksLikePhone)) {
+          parts.forEach(p => { const n = normalize(p); if (n) seen.add(n); });
+          continue;
+        }
+      }
+      const angle = /<([^>]+)>/.exec(line);
+      if (angle) {
+        const n = normalize(angle[1]);
+        if (n) seen.add(n);
+      } else if (/[,;\t|]/.test(line)) {
+        const parts = line.split(/[,;\t|]/).map(p => p.trim()).filter(Boolean);
+        const token = looksLikePhone(parts[0]) ? parts[0] : (parts[1] || parts[0]);
+        const n = normalize(token);
+        if (n) seen.add(n);
+      } else {
+        const n = normalize(line);
+        if (n) seen.add(n);
+      }
+    }
+
+    return seen.size;
   },
 
-  setBroadcastTargetMode(mode) {
-    const valid = ['groups', 'contacts', 'both'].includes(mode) ? mode : 'groups';
-    this.state.targetMode = valid;
-
-    const groupsSec = document.getElementById('step2-groups-section');
-    const contactsSec = document.getElementById('step2-contacts-section');
-    if (groupsSec) groupsSec.classList.toggle('hidden', valid === 'contacts');
-    if (contactsSec) contactsSec.classList.toggle('hidden', valid === 'groups');
-
-    const activeStyles = {
-      groups: 'px-3 py-1.5 rounded-lg bg-emerald-600 text-white transition cursor-pointer',
-      contacts: 'px-3 py-1.5 rounded-lg bg-blue-600 text-white transition cursor-pointer',
-      both: 'px-3 py-1.5 rounded-lg bg-purple-600 text-white transition cursor-pointer'
-    };
-    const idleStyle = 'px-3 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 transition cursor-pointer';
-
-    ['groups', 'contacts', 'both'].forEach(m => {
-      const btn = document.getElementById(`btn-target-mode-${m}`);
-      if (btn) btn.className = m === valid ? activeStyles[m] : idleStyle;
-    });
-
-    this.updateTotalTargetsBadge();
+  updateDirectNumbersBadge() {
+    const badge = document.getElementById('direct-numbers-count-badge');
+    const count = this.countDirectNumbersInput();
+    if (badge) {
+      badge.textContent = `${count} Number${count === 1 ? '' : 's'}`;
+    }
     this.updateLaunchButtonText();
   },
 
-  getActiveTargets() {
-    const mode = this.state.targetMode || 'groups';
-    const groupIds = (mode === 'groups' || mode === 'both') ? Array.from(this.state.selectedGroupIds) : [];
-    const contactIds = (mode === 'contacts' || mode === 'both') ? Array.from(this.state.selectedContactIds) : [];
-    return {
-      mode,
-      groupIds,
-      contactIds,
-      total: groupIds.length + contactIds.length
-    };
+  clearDirectNumbers() {
+    const textarea = document.getElementById('broadcast-direct-numbers');
+    if (textarea) textarea.value = '';
+    this.updateDirectNumbersBadge();
   },
 
-  updateTotalTargetsBadge() {
-    const badge = document.getElementById('selected-total-targets-badge');
-    if (!badge) return;
-    const { total } = this.getActiveTargets();
-    badge.textContent = `${total} Total Selected`;
+  loadDirectNumbersFile(event) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      const content = String(e.target?.result || '').trim();
+      event.target.value = '';
+      if (!content) {
+        this.showToast('The selected file is empty.', 'warning');
+        return;
+      }
+      const textarea = document.getElementById('broadcast-direct-numbers');
+      if (textarea) {
+        const existing = textarea.value.trim();
+        textarea.value = existing ? `${existing}\n${content}` : content;
+      }
+      this.updateDirectNumbersBadge();
+      const total = this.countDirectNumbersInput();
+      this.showToast(`Loaded "${file.name}" (${total} valid phone numbers ready).`, 'success');
+    };
+    reader.readAsText(file);
   },
 
   getFilteredBroadcastGroups() {
@@ -1811,177 +1697,7 @@ const App = {
         : 'px-2.5 py-1 bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 rounded-lg text-xs font-semibold transition cursor-pointer';
     }
 
-    this.updateTotalTargetsBadge();
     this.updateLaunchButtonText();
-  },
-
-  getFilteredBroadcastContacts() {
-    const search = document.getElementById('broadcast-contact-search')?.value || '';
-    const cat = document.getElementById('broadcast-contact-category-filter')?.value || 'All';
-
-    return this.state.contacts.filter(c => {
-      if (this.state.showSelectedContactsOnly && !this.state.selectedContactIds.has(c.id)) return false;
-      if (cat && cat !== 'All' && c.category !== cat) return false;
-      return this.matchesContactSearch(c, search);
-    });
-  },
-
-  renderBroadcastContacts() {
-    const listEl = document.getElementById('broadcast-contacts-list');
-    const summaryEl = document.getElementById('contacts-filter-summary');
-    const clearSearchBtn = document.getElementById('btn-clear-contact-search');
-    const searchVal = document.getElementById('broadcast-contact-search')?.value || '';
-
-    if (clearSearchBtn) {
-      clearSearchBtn.classList.toggle('hidden', searchVal.trim().length === 0);
-    }
-
-    const filtered = this.getFilteredBroadcastContacts();
-    this.updateContactSelectionBadges(filtered.length);
-
-    if (summaryEl) {
-      summaryEl.textContent = `Showing ${filtered.length} of ${this.state.contacts.length} users • ${this.state.selectedContactIds.size} selected`;
-    }
-
-    if (!listEl) return;
-
-    if (filtered.length === 0) {
-      listEl.innerHTML = `
-        <div class="py-10 text-center text-slate-400 text-xs space-y-2">
-          <div class="text-2xl">👤</div>
-          <div>${this.state.contacts.length === 0 ? 'No individual contacts saved yet.' : `No users match "${escapeHtml(searchVal || 'your filter')}".`}</div>
-          <div>Click "Paste Numbers / Names", "Load .txt / .csv Numbers", or "Add User" above.</div>
-        </div>
-      `;
-      return;
-    }
-
-    const limit = this.state.contactRenderLimit || 200;
-    const visibleSlice = filtered.slice(0, limit);
-    const hasMore = filtered.length > visibleSlice.length;
-
-    listEl.innerHTML = visibleSlice.map(c => {
-      const isChecked = this.state.selectedContactIds.has(c.id);
-      return `
-        <label data-contact-row="${c.id}" class="flex items-center gap-3 p-3 rounded-xl border transition cursor-pointer ${
-          isChecked ? 'bg-blue-50/70 border-blue-300' : 'bg-white border-slate-200 hover:bg-slate-50'
-        }">
-          <input type="checkbox" data-contact-id="${c.id}" ${isChecked ? 'checked' : ''}
-                 class="w-4 h-4 text-blue-600 rounded border-slate-300 focus:ring-blue-500 cursor-pointer shrink-0">
-          <div class="flex-1 min-w-0">
-            <div class="font-semibold text-slate-800 text-sm truncate">${escapeHtml(c.contact_name)}</div>
-            <div class="text-[11px] text-slate-500 truncate font-mono">+${escapeHtml(c.phone_number)}</div>
-          </div>
-          <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-600 shrink-0">
-            ${escapeHtml(c.category || 'General')}
-          </span>
-        </label>
-      `;
-    }).join('') + (hasMore ? `
-      <div class="pt-2 pb-1 text-center">
-        <button type="button" data-action="show-all-filtered-contacts"
-                class="px-4 py-2 bg-white hover:bg-slate-100 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 cursor-pointer">
-          Show all ${filtered.length} matching users (showing first ${visibleSlice.length})
-        </button>
-      </div>
-    ` : '');
-  },
-
-  updateContactSelectionBadges(filteredCount = null) {
-    const countBadge = document.getElementById('selected-contacts-count-badge');
-    const summaryEl = document.getElementById('contacts-filter-summary');
-    const matchBtn = document.getElementById('btn-select-matching-contacts');
-    const selOnlyBtn = document.getElementById('btn-toggle-selected-contacts-only');
-    const totalFiltered = filteredCount !== null ? filteredCount : this.getFilteredBroadcastContacts().length;
-
-    if (countBadge) {
-      countBadge.textContent = `${this.state.selectedContactIds.size} / ${this.state.contacts.length} Selected`;
-    }
-    if (summaryEl) {
-      summaryEl.textContent = `Showing ${totalFiltered} of ${this.state.contacts.length} users • ${this.state.selectedContactIds.size} selected`;
-    }
-    if (matchBtn) {
-      matchBtn.textContent = `✓ Select Matching (${totalFiltered})`;
-    }
-    if (selOnlyBtn) {
-      selOnlyBtn.textContent = `☑️ Selected Only (${this.state.selectedContactIds.size})`;
-      selOnlyBtn.className = this.state.showSelectedContactsOnly
-        ? 'px-2.5 py-1 bg-purple-600 text-white rounded-lg text-xs font-bold transition cursor-pointer'
-        : 'px-2.5 py-1 bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 rounded-lg text-xs font-semibold transition cursor-pointer';
-    }
-
-    this.updateTotalTargetsBadge();
-    this.updateLaunchButtonText();
-  },
-
-  toggleContactSelection(id, checkboxEl = null) {
-    let checked;
-    if (checkboxEl) {
-      checked = checkboxEl.checked;
-      if (checked) this.state.selectedContactIds.add(id);
-      else this.state.selectedContactIds.delete(id);
-
-      const row = checkboxEl.closest('[data-contact-row]');
-      if (row) {
-        row.classList.toggle('bg-blue-50/70', checked);
-        row.classList.toggle('border-blue-300', checked);
-        row.classList.toggle('bg-white', !checked);
-        row.classList.toggle('border-slate-200', !checked);
-      }
-      if (this.state.showSelectedContactsOnly && !checked) {
-        this.renderBroadcastContacts();
-        return;
-      }
-      this.updateContactSelectionBadges();
-    } else {
-      if (this.state.selectedContactIds.has(id)) this.state.selectedContactIds.delete(id);
-      else this.state.selectedContactIds.add(id);
-      this.renderBroadcastContacts();
-    }
-  },
-
-  clearContactSearch() {
-    const searchInput = document.getElementById('broadcast-contact-search');
-    if (searchInput) searchInput.value = '';
-    this.state.contactRenderLimit = 200;
-    this.filterBroadcastContacts();
-    if (searchInput) searchInput.focus();
-  },
-
-  selectMatchingContacts() {
-    const filtered = this.getFilteredBroadcastContacts();
-    filtered.forEach(c => this.state.selectedContactIds.add(c.id));
-    this.renderBroadcastContacts();
-    this.showToast(`Selected ${filtered.length} matching individual users.`, 'info');
-  },
-
-  deselectMatchingContacts() {
-    const filtered = this.getFilteredBroadcastContacts();
-    filtered.forEach(c => this.state.selectedContactIds.delete(c.id));
-    this.renderBroadcastContacts();
-    this.showToast(`Deselected ${filtered.length} individual users.`, 'info');
-  },
-
-  toggleSelectedContactsOnlyFilter() {
-    this.state.showSelectedContactsOnly = !this.state.showSelectedContactsOnly;
-    this.state.contactRenderLimit = 200;
-    this.renderBroadcastContacts();
-  },
-
-  selectAllContacts() {
-    this.state.contacts.forEach(c => this.state.selectedContactIds.add(c.id));
-    this.renderBroadcastContacts();
-    this.showToast(`Selected all ${this.state.contacts.length} individual users.`, 'info');
-  },
-
-  deselectAllContacts() {
-    this.state.selectedContactIds.clear();
-    this.state.showSelectedContactsOnly = false;
-    this.renderBroadcastContacts();
-  },
-
-  filterBroadcastContacts() {
-    this.renderBroadcastContacts();
   },
 
   toggleGroupSelection(id, checkboxEl = null) {
@@ -2057,27 +1773,27 @@ const App = {
   updateLaunchButtonText() {
     const btnText = document.getElementById('launch-broadcast-btn-text');
     if (!btnText) return;
-    const { mode, groupIds, contactIds } = this.getActiveTargets();
-    if (mode === 'contacts') {
-      btnText.textContent = `Launch WhatsApp Broadcast (${contactIds.length} Individual Users)`;
-    } else if (mode === 'both') {
-      btnText.textContent = `Launch WhatsApp Broadcast (${groupIds.length} Groups + ${contactIds.length} Users)`;
+    const groupCount = this.state.selectedGroupIds.size;
+    const numberCount = this.countDirectNumbersInput();
+    if (groupCount > 0 && numberCount > 0) {
+      btnText.textContent = `Launch WhatsApp Broadcast (${groupCount} Groups + ${numberCount} Numbers)`;
+    } else if (numberCount > 0) {
+      btnText.textContent = `Launch WhatsApp Broadcast (${numberCount} Individual Number${numberCount === 1 ? '' : 's'})`;
     } else {
-      btnText.textContent = `Launch WhatsApp Broadcast (${groupIds.length} Groups Selected)`;
+      btnText.textContent = `Launch WhatsApp Broadcast (${groupCount} Groups Selected)`;
     }
   },
 
   async launchBroadcast() {
     const isAdmin = this.state.user?.role === 'admin';
-    const { mode, groupIds: selectedGroupIds, contactIds: selectedContactIds, total: totalTargets } = this.getActiveTargets();
+    const selectedGroupIds = Array.from(this.state.selectedGroupIds);
+    const directNumbers = document.getElementById('broadcast-direct-numbers')?.value.trim() || '';
+    const countryCode = document.getElementById('direct-numbers-country-code')?.value.trim() || '';
+    const numberCount = this.countDirectNumbersInput();
+    const totalTargets = selectedGroupIds.length + numberCount;
 
     if (totalTargets === 0) {
-      const targetMsg = mode === 'contacts'
-        ? 'Please select or paste at least one individual user phone number in Step 2.'
-        : (mode === 'both'
-          ? 'Please select at least one WhatsApp group or individual user in Step 2.'
-          : 'Please select at least one WhatsApp group in Step 2.');
-      this.showToast(targetMsg, 'warning');
+      this.showToast('Please select at least one WhatsApp group or enter at least one phone number in Step 2.', 'warning');
       return;
     }
 
@@ -2121,7 +1837,7 @@ const App = {
     const delayLabel = delaySec === 0 ? '0s (No Wait)' : `${delaySec}s`;
     const targetBreakdown = [
       selectedGroupIds.length > 0 ? `${selectedGroupIds.length} Groups` : null,
-      selectedContactIds.length > 0 ? `${selectedContactIds.length} Individual Users` : null
+      numberCount > 0 ? `${numberCount} Individual Numbers` : null
     ].filter(Boolean).join(' + ');
     const summaryText = `Title: ${title}\nType: ${messageType.toUpperCase()}${attachmentLabel}\nTargets: ${targetBreakdown} (${totalTargets} total)\nSimultaneous: ${concurrency} at once | Delay: ${delayLabel}\n\nReady to dispatch?`;
 
@@ -2138,7 +1854,8 @@ const App = {
             formData.append('messageType', messageType);
             formData.append('contentText', contentText);
             formData.append('groupIds', JSON.stringify(selectedGroupIds));
-            formData.append('contactIds', JSON.stringify(selectedContactIds));
+            formData.append('directNumbers', directNumbers);
+            formData.append('countryCode', countryCode);
             formData.append('delayMs', delayMs);
             formData.append('concurrency', concurrency);
 
@@ -2149,7 +1866,7 @@ const App = {
             }
             res = await API.launchDirectBroadcast(formData);
           } else {
-            res = await API.startBroadcast(this.state.selectedTemplateId, selectedGroupIds, delayMs, concurrency, selectedContactIds);
+            res = await API.startBroadcast(this.state.selectedTemplateId, selectedGroupIds, delayMs, concurrency, directNumbers, countryCode);
           }
 
           this.state.activeJobId = res.job.id;
@@ -2167,7 +1884,7 @@ const App = {
           this.showToast(err.message, 'error');
         }
       },
-      `Send to ${totalTargets} Recipients`
+      `Send to ${totalTargets} Recipient${totalTargets === 1 ? '' : 's'}`
     );
   },
 
@@ -2889,255 +2606,6 @@ const App = {
         }
       },
       'Remove Group'
-    );
-  },
-
-  // -------------------------------------------------------------
-  // INDIVIDUAL CONTACTS DIRECTORY VIEW
-  // -------------------------------------------------------------
-  async loadContactsView() {
-    try {
-      const res = await API.getContacts({ all: 'true' });
-      this.state.contacts = res.contacts || [];
-      this.state.contactCategories = res.categories || [];
-      this.populateContactCategoryFilters();
-      this.filterContactsDirectory();
-    } catch (err) {
-      this.showToast('Failed to load individual contacts: ' + err.message, 'error');
-    }
-  },
-
-  renderContactsDirectory(contacts) {
-    const tbody = document.getElementById('contacts-table-body');
-    const totalCount = document.getElementById('contacts-total-count');
-
-    if (totalCount) totalCount.textContent = `${contacts.length} Users`;
-    if (!tbody) return;
-
-    if (contacts.length === 0) {
-      tbody.innerHTML = `
-        <tr>
-          <td colspan="5" class="py-12 text-center text-slate-400">
-            No individual users match your filter. Click "Quick-Paste Numbers", "Add User", or "Import File".
-          </td>
-        </tr>
-      `;
-      return;
-    }
-
-    const limit = this.state.contactDirRenderLimit || 200;
-    const slice = contacts.slice(0, limit);
-    const hasMore = contacts.length > slice.length;
-
-    tbody.innerHTML = slice.map((c, index) => `
-      <tr class="hover:bg-slate-50 transition border-b border-slate-100">
-        <td class="px-4 py-3 text-xs text-slate-400 font-mono">${index + 1}</td>
-        <td class="px-4 py-3 font-semibold text-slate-800 text-sm">${escapeHtml(c.contact_name)}</td>
-        <td class="px-4 py-3 text-xs font-mono text-slate-600">+${escapeHtml(c.phone_number)}</td>
-        <td class="px-4 py-3">
-          <span class="px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-50 text-blue-700">${escapeHtml(c.category || 'General')}</span>
-        </td>
-        <td class="px-4 py-3 text-right whitespace-nowrap">
-          <button type="button" data-action="edit-contact" data-id="${c.id}" class="text-purple-600 hover:text-purple-800 text-xs font-semibold px-2 py-1 rounded hover:bg-purple-50 transition mr-1 cursor-pointer">
-            Edit
-          </button>
-          <button type="button" data-action="delete-contact" data-id="${c.id}" class="text-rose-600 hover:text-rose-800 text-xs font-semibold px-2 py-1 rounded hover:bg-rose-50 transition cursor-pointer">
-            Remove
-          </button>
-        </td>
-      </tr>
-    `).join('') + (hasMore ? `
-      <tr>
-        <td colspan="5" class="py-4 text-center bg-slate-50">
-          <button type="button" data-action="show-all-dir-contacts"
-                  class="px-4 py-2 bg-white hover:bg-slate-100 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 cursor-pointer">
-            Show all ${contacts.length} users (showing first ${slice.length})
-          </button>
-        </td>
-      </tr>
-    ` : '');
-  },
-
-  filterContactsDirectory() {
-    const search = document.getElementById('contacts-dir-search')?.value || '';
-    const cat = document.getElementById('contacts-dir-category-filter')?.value || 'All';
-
-    const filtered = this.state.contacts.filter(c => {
-      if (cat && cat !== 'All' && c.category !== cat) return false;
-      return this.matchesContactSearch(c, search);
-    });
-
-    this.renderContactsDirectory(filtered);
-  },
-
-  openQuickPasteContactsModal() {
-    const modal = document.getElementById('quick-paste-contacts-modal');
-    if (modal) modal.classList.remove('hidden');
-    const ta = document.getElementById('quick-paste-contacts-textarea');
-    if (ta) ta.focus();
-  },
-
-  closeQuickPasteContactsModal() {
-    const modal = document.getElementById('quick-paste-contacts-modal');
-    if (modal) modal.classList.add('hidden');
-  },
-
-  async submitQuickPasteContacts(event) {
-    event.preventDefault();
-    const textarea = document.getElementById('quick-paste-contacts-textarea');
-    const countryCode = document.getElementById('quick-paste-contacts-country')?.value.trim() || '';
-    const category = document.getElementById('quick-paste-contacts-category')?.value.trim() || 'Pasted';
-    const text = textarea ? textarea.value.trim() : '';
-
-    if (!text) {
-      this.showToast('Please paste at least one phone number.', 'warning');
-      return;
-    }
-
-    try {
-      this.showToast('Validating & adding contacts...', 'info');
-      const res = await API.quickPasteContacts(text, category, countryCode);
-      this.showToast(res.message, 'success');
-      this.closeQuickPasteContactsModal();
-      if (textarea) textarea.value = '';
-
-      await this.refreshContactsData();
-      if (res.contactIds && Array.isArray(res.contactIds)) {
-        res.contactIds.forEach(id => this.state.selectedContactIds.add(id));
-      }
-      if (this.state.targetMode === 'groups' && this.state.currentTab === 'broadcast') {
-        this.setBroadcastTargetMode('contacts');
-      }
-      this.renderBroadcastContacts();
-      this.filterContactsDirectory();
-    } catch (err) {
-      this.showToast(err.message, 'error');
-    }
-  },
-
-  openAddContactModal() {
-    const modal = document.getElementById('add-contact-modal');
-    if (modal) modal.classList.remove('hidden');
-    const input = document.getElementById('add-contact-phone');
-    if (input) input.focus();
-  },
-
-  closeAddContactModal() {
-    const modal = document.getElementById('add-contact-modal');
-    if (modal) modal.classList.add('hidden');
-  },
-
-  async submitAddContact(event) {
-    event.preventDefault();
-    const phone = document.getElementById('add-contact-phone')?.value.trim();
-    const name = document.getElementById('add-contact-name')?.value.trim();
-    const cat = document.getElementById('add-contact-category')?.value.trim() || 'General';
-
-    if (!phone) {
-      this.showToast('Phone number is required.', 'warning');
-      return;
-    }
-
-    try {
-      const res = await API.addContact({ contactName: name, phoneNumber: phone, category: cat });
-      this.showToast(res.message, 'success');
-      this.closeAddContactModal();
-      document.getElementById('add-contact-phone').value = '';
-      document.getElementById('add-contact-name').value = '';
-
-      await this.refreshContactsData();
-      if (res.contactId) this.state.selectedContactIds.add(res.contactId);
-      this.renderBroadcastContacts();
-      this.filterContactsDirectory();
-    } catch (err) {
-      this.showToast(err.message, 'error');
-    }
-  },
-
-  openEditContactModal(id) {
-    const contact = this.state.contacts.find(c => c.id === id);
-    if (!contact) return;
-
-    document.getElementById('edit-contact-id').value = contact.id;
-    document.getElementById('edit-contact-phone').value = `+${contact.phone_number}`;
-    document.getElementById('edit-contact-name').value = contact.contact_name;
-    document.getElementById('edit-contact-category').value = contact.category || 'General';
-
-    const modal = document.getElementById('edit-contact-modal');
-    if (modal) modal.classList.remove('hidden');
-  },
-
-  closeEditContactModal() {
-    const modal = document.getElementById('edit-contact-modal');
-    if (modal) modal.classList.add('hidden');
-  },
-
-  async submitEditContact(event) {
-    event.preventDefault();
-    const id = document.getElementById('edit-contact-id').value;
-    const phone = document.getElementById('edit-contact-phone')?.value.trim();
-    const name = document.getElementById('edit-contact-name')?.value.trim();
-    const cat = document.getElementById('edit-contact-category')?.value.trim() || 'General';
-
-    if (!phone || !name) return;
-
-    try {
-      const res = await API.updateContact(id, { contactName: name, phoneNumber: phone, category: cat });
-      this.showToast(res.message, 'success');
-      this.closeEditContactModal();
-      await this.refreshContactsData();
-    } catch (err) {
-      this.showToast(err.message, 'error');
-    }
-  },
-
-  openImportContactsModal() {
-    const modal = document.getElementById('import-contacts-modal');
-    if (modal) modal.classList.remove('hidden');
-  },
-
-  closeImportContactsModal() {
-    const modal = document.getElementById('import-contacts-modal');
-    if (modal) modal.classList.add('hidden');
-  },
-
-  async submitImportContacts(event) {
-    event.preventDefault();
-    const form = document.getElementById('import-contacts-form');
-    const formData = new FormData(form);
-
-    try {
-      this.showToast('Importing individual numbers...', 'info');
-      const res = await API.importContacts(formData);
-      this.showToast(res.message, 'success');
-      this.closeImportContactsModal();
-      form.reset();
-      await this.refreshContactsData();
-      if (res.contactIds && Array.isArray(res.contactIds)) {
-        res.contactIds.forEach(id => this.state.selectedContactIds.add(id));
-      }
-      this.renderBroadcastContacts();
-    } catch (err) {
-      this.showToast(err.message, 'error');
-    }
-  },
-
-  deleteContact(id) {
-    const c = this.state.contacts.find(x => x.id === id);
-    this.openConfirmModal(
-      'Remove Individual User',
-      `Remove "${c ? `${c.contact_name} (+${c.phone_number})` : 'this user'}" from your contacts?`,
-      async () => {
-        try {
-          await API.deleteContact(id);
-          this.state.selectedContactIds.delete(id);
-          this.showToast('Contact removed.', 'success');
-          await this.refreshContactsData();
-        } catch (err) {
-          this.showToast(err.message, 'error');
-        }
-      },
-      'Remove User'
     );
   },
 

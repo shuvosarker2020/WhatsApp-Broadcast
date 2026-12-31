@@ -162,12 +162,6 @@
           <span>WhatsApp Groups</span>
         </button>
 
-        <button type="button" data-tab="contacts"
-                class="nav-tab w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition text-left cursor-pointer">
-          <span>👤</span>
-          <span>Individual Users</span>
-        </button>
-
         <button type="button" data-tab="history"
                 class="admin-only nav-tab w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition text-left cursor-pointer">
           <span>📊</span>
@@ -494,201 +488,130 @@
           </div>
 
           <!-- ======================================================= -->
-          <!-- STEP 2: TARGET RECIPIENTS (WHATSAPP GROUPS & INDIVIDUAL USERS) -->
+          <!-- STEP 2: TARGET WHATSAPP GROUPS & INDIVIDUAL NUMBERS -->
           <!-- ======================================================= -->
-          <div class="bg-white rounded-3xl p-5 sm:p-6 border border-slate-200 shadow-sm space-y-5">
+          <div class="bg-white rounded-3xl p-5 sm:p-6 border border-slate-200 shadow-sm space-y-4">
             <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-100 pb-3">
               <div>
                 <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 mr-2">STEP 2</span>
-                <span class="font-extrabold text-slate-900 text-base">Select Target Groups &amp; Individual Users</span>
+                <span class="font-extrabold text-slate-900 text-base">Select WhatsApp Groups &amp;/or Enter Phone Numbers</span>
               </div>
               <div class="flex flex-wrap items-center gap-2">
-                <div class="inline-flex rounded-xl bg-slate-100 p-1 border border-slate-200 text-xs font-bold">
-                  <button id="btn-target-mode-groups" type="button" data-target-mode="groups"
-                          class="px-3 py-1.5 rounded-lg bg-emerald-600 text-white transition cursor-pointer">
-                    👥 Groups
-                  </button>
-                  <button id="btn-target-mode-contacts" type="button" data-target-mode="contacts"
-                          class="px-3 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 transition cursor-pointer">
-                    👤 Individual Users
-                  </button>
-                  <button id="btn-target-mode-both" type="button" data-target-mode="both"
-                          class="px-3 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 transition cursor-pointer">
-                    🌐 Both
-                  </button>
+                <div id="selected-groups-count-badge" class="px-3 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                  0 Selected
                 </div>
-                <div id="selected-total-targets-badge" class="px-3 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                  0 Total Selected
-                </div>
+                <button type="button" data-action="open-quick-paste-modal" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-sm cursor-pointer">
+                  <span>📋</span> Paste Group Text
+                </button>
+                <label class="relative overflow-hidden px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition inline-flex items-center gap-1 cursor-pointer">
+                  <span>📥</span>
+                  <span>Load .txt Groups</span>
+                  <input id="import-groups-direct-input" type="file" accept=".txt,.csv,text/plain"
+                         class="absolute inset-0 w-full h-full opacity-0 cursor-pointer">
+                </label>
+                <button type="button" data-action="open-add-group-modal" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition flex items-center gap-1 cursor-pointer">
+                  <span>➕</span> Add Group
+                </button>
               </div>
             </div>
 
-            <!-- STEP 2A: WHATSAPP GROUPS SECTION -->
-            <div id="step2-groups-section" class="space-y-4">
-              <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-                <div class="flex items-center gap-2">
-                  <span class="text-xs font-bold uppercase tracking-wider text-slate-600">👥 WhatsApp Groups</span>
-                  <div id="selected-groups-count-badge" class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                    0 Selected
-                  </div>
+            <!-- Prominent Search & Filter Bar -->
+            <div class="flex flex-col sm:flex-row gap-2">
+              <div class="flex-1 flex gap-1.5">
+                <div class="relative flex-1">
+                  <span class="absolute left-3.5 top-2.5 text-slate-400 text-sm pointer-events-none">🔍</span>
+                  <input id="broadcast-group-search" type="text"
+                         placeholder="Search any group by name, keyword, or comma-separated list..."
+                         class="w-full pl-9 pr-9 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500">
+                  <button id="btn-clear-group-search" type="button" data-action="clear-group-search" title="Clear search"
+                          class="hidden absolute right-2.5 top-2 px-1.5 py-0.5 text-xs text-slate-400 hover:text-slate-700 cursor-pointer">✕</button>
                 </div>
-                <div class="flex flex-wrap items-center gap-2">
-                  <button type="button" data-action="open-quick-paste-modal" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-sm cursor-pointer">
-                    <span>📋</span> Paste Group Text
-                  </button>
-                  <label class="relative overflow-hidden px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition inline-flex items-center gap-1 cursor-pointer">
-                    <span>📥</span>
-                    <span>Load .txt Groups</span>
-                    <input id="import-groups-direct-input" type="file" accept=".txt,.csv,text/plain"
-                           class="absolute inset-0 w-full h-full opacity-0 cursor-pointer">
-                  </label>
-                  <button type="button" data-action="open-add-group-modal" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition flex items-center gap-1 cursor-pointer">
-                    <span>➕</span> Add Group
-                  </button>
-                </div>
+                <button type="button" data-action="search-groups-now"
+                        class="px-4 py-2.5 bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-xs font-bold whitespace-nowrap transition cursor-pointer">
+                  Find Group
+                </button>
               </div>
-
-              <!-- Prominent Search & Filter Bar -->
-              <div class="flex flex-col sm:flex-row gap-2">
-                <div class="flex-1 flex gap-1.5">
-                  <div class="relative flex-1">
-                    <span class="absolute left-3.5 top-2.5 text-slate-400 text-sm pointer-events-none">🔍</span>
-                    <input id="broadcast-group-search" type="text"
-                           placeholder="Search any group by name, keyword, or comma-separated list..."
-                           class="w-full pl-9 pr-9 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500">
-                    <button id="btn-clear-group-search" type="button" data-action="clear-group-search" title="Clear search"
-                            class="hidden absolute right-2.5 top-2 px-1.5 py-0.5 text-xs text-slate-400 hover:text-slate-700 cursor-pointer">✕</button>
-                  </div>
-                  <button type="button" data-action="search-groups-now"
-                          class="px-4 py-2.5 bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-xs font-bold whitespace-nowrap transition cursor-pointer">
-                    Find Group
-                  </button>
-                </div>
-                <div class="flex flex-wrap gap-2">
-                  <select id="broadcast-group-category-filter"
-                          class="px-3 py-2.5 rounded-xl border border-slate-200 text-sm bg-white focus:outline-none cursor-pointer">
-                    <option value="All">All Categories</option>
-                  </select>
-                  <button type="button" data-action="sync-groups" class="px-3 py-2 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 rounded-xl text-xs font-semibold whitespace-nowrap transition cursor-pointer flex items-center gap-1">
-                    <span>🔄</span> Sync Live
-                  </button>
-                </div>
-              </div>
-
-              <!-- Group Match & Selection Action Bar -->
-              <div class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-slate-50 rounded-2xl border border-slate-200/80 text-xs">
-                <div id="groups-filter-summary" class="font-semibold text-slate-600">
-                  Loading groups...
-                </div>
-                <div class="flex flex-wrap items-center gap-1.5">
-                  <button id="btn-select-matching-groups" type="button" data-action="select-matching-groups"
-                          class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition cursor-pointer">
-                    ✓ Select Matching
-                  </button>
-                  <button type="button" data-action="deselect-matching-groups"
-                          class="px-2.5 py-1 bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 rounded-lg text-xs font-semibold transition cursor-pointer">
-                    Unselect Matching
-                  </button>
-                  <button id="btn-toggle-selected-only" type="button" data-action="toggle-selected-only"
-                          class="px-2.5 py-1 bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 rounded-lg text-xs font-semibold transition cursor-pointer">
-                    ☑️ Selected Only
-                  </button>
-                  <button type="button" data-action="select-all-groups"
-                          class="px-2.5 py-1 bg-slate-200/70 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold transition cursor-pointer">
-                    Select All
-                  </button>
-                  <button type="button" data-action="deselect-all-groups"
-                          class="px-2.5 py-1 bg-slate-200/70 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold transition cursor-pointer">
-                    Clear All
-                  </button>
-                </div>
-              </div>
-
-              <!-- Groups List with Multi-Checkbox (Scrollable) -->
-              <div id="broadcast-groups-list" class="max-h-80 overflow-y-auto space-y-1.5 p-2 border border-slate-100 rounded-2xl bg-slate-50/50">
-                <div class="py-8 text-center text-slate-400 text-xs">Loading groups...</div>
-              </div>
-            </div>
-
-            <!-- STEP 2B: INDIVIDUAL WHATSAPP USERS (PHONE CONTACTS) SECTION -->
-            <div id="step2-contacts-section" class="hidden space-y-4 pt-2 border-t border-slate-100">
-              <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-                <div class="flex items-center gap-2">
-                  <span class="text-xs font-bold uppercase tracking-wider text-blue-700">👤 Individual WhatsApp Users</span>
-                  <div id="selected-contacts-count-badge" class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
-                    0 Selected
-                  </div>
-                </div>
-                <div class="flex flex-wrap items-center gap-2">
-                  <button type="button" data-action="open-quick-paste-contacts-modal" class="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-sm cursor-pointer">
-                    <span>📋</span> Paste Numbers / Names
-                  </button>
-                  <label class="relative overflow-hidden px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition inline-flex items-center gap-1 cursor-pointer">
-                    <span>📥</span>
-                    <span>Load .txt / .csv Numbers</span>
-                    <input id="import-contacts-direct-input" type="file" accept=".txt,.csv,text/plain"
-                           class="absolute inset-0 w-full h-full opacity-0 cursor-pointer">
-                  </label>
-                  <button type="button" data-action="open-add-contact-modal" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition flex items-center gap-1 cursor-pointer">
-                    <span>➕</span> Add User
-                  </button>
-                </div>
-              </div>
-
-              <!-- Search & Filter Bar for Contacts -->
-              <div class="flex flex-col sm:flex-row gap-2">
-                <div class="flex-1 flex gap-1.5">
-                  <div class="relative flex-1">
-                    <span class="absolute left-3.5 top-2.5 text-slate-400 text-sm pointer-events-none">🔍</span>
-                    <input id="broadcast-contact-search" type="text"
-                           placeholder="Search by user name, phone number, or comma-separated list..."
-                           class="w-full pl-9 pr-9 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500">
-                    <button id="btn-clear-contact-search" type="button" data-action="clear-contact-search" title="Clear search"
-                            class="hidden absolute right-2.5 top-2 px-1.5 py-0.5 text-xs text-slate-400 hover:text-slate-700 cursor-pointer">✕</button>
-                  </div>
-                  <button type="button" data-action="search-contacts-now"
-                          class="px-4 py-2.5 bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-xs font-bold whitespace-nowrap transition cursor-pointer">
-                    Find User
-                  </button>
-                </div>
-                <select id="broadcast-contact-category-filter"
+              <div class="flex flex-wrap gap-2">
+                <select id="broadcast-group-category-filter"
                         class="px-3 py-2.5 rounded-xl border border-slate-200 text-sm bg-white focus:outline-none cursor-pointer">
                   <option value="All">All Categories</option>
                 </select>
+                <button type="button" data-action="sync-groups" class="px-3 py-2 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 rounded-xl text-xs font-semibold whitespace-nowrap transition cursor-pointer flex items-center gap-1">
+                  <span>🔄</span> Sync Live
+                </button>
+              </div>
+            </div>
+
+            <!-- Group Match & Selection Action Bar -->
+            <div class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-slate-50 rounded-2xl border border-slate-200/80 text-xs">
+              <div id="groups-filter-summary" class="font-semibold text-slate-600">
+                Loading groups...
+              </div>
+              <div class="flex flex-wrap items-center gap-1.5">
+                <button id="btn-select-matching-groups" type="button" data-action="select-matching-groups"
+                        class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition cursor-pointer">
+                  ✓ Select Matching
+                </button>
+                <button type="button" data-action="deselect-matching-groups"
+                        class="px-2.5 py-1 bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 rounded-lg text-xs font-semibold transition cursor-pointer">
+                  Unselect Matching
+                </button>
+                <button id="btn-toggle-selected-only" type="button" data-action="toggle-selected-only"
+                        class="px-2.5 py-1 bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 rounded-lg text-xs font-semibold transition cursor-pointer">
+                  ☑️ Selected Only
+                </button>
+                <button type="button" data-action="select-all-groups"
+                        class="px-2.5 py-1 bg-slate-200/70 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold transition cursor-pointer">
+                  Select All
+                </button>
+                <button type="button" data-action="deselect-all-groups"
+                        class="px-2.5 py-1 bg-slate-200/70 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold transition cursor-pointer">
+                  Clear All
+                </button>
+              </div>
+            </div>
+
+            <!-- Groups List with Multi-Checkbox (Scrollable) -->
+            <div id="broadcast-groups-list" class="max-h-80 overflow-y-auto space-y-1.5 p-2 border border-slate-100 rounded-2xl bg-slate-50/50">
+              <div class="py-8 text-center text-slate-400 text-xs">Loading groups...</div>
+            </div>
+
+            <!-- Direct Individual WhatsApp Numbers / Contacts Box (Optional) -->
+            <div class="pt-4 border-t border-slate-200 space-y-2.5">
+              <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                <div>
+                  <div class="text-xs font-bold uppercase tracking-wider text-slate-800">📱 Or Send Directly to Individual / Multiple WhatsApp Numbers (Optional)</div>
+                  <p class="text-[11px] text-slate-500">Type or paste 1 or multiple phone numbers (comma or line separated), "Name, +Phone", or load a .txt/.csv file.</p>
+                </div>
+                <div class="flex flex-wrap items-center gap-2 shrink-0">
+                  <span id="direct-numbers-count-badge" class="px-2.5 py-1 rounded-full text-xs font-bold bg-blue-50 text-blue-700 border border-blue-200">
+                    0 Numbers
+                  </span>
+                  <label class="relative overflow-hidden px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition inline-flex items-center gap-1 cursor-pointer">
+                    <span>📥</span>
+                    <span>Load .txt / .csv</span>
+                    <input id="direct-numbers-file-input" type="file" accept=".txt,.csv,text/plain"
+                           class="absolute inset-0 w-full h-full opacity-0 cursor-pointer">
+                  </label>
+                  <button type="button" data-action="clear-direct-numbers"
+                          class="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl text-xs font-semibold transition cursor-pointer">
+                    Clear
+                  </button>
+                </div>
               </div>
 
-              <!-- Contact Match & Selection Action Bar -->
-              <div class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-slate-50 rounded-2xl border border-slate-200/80 text-xs">
-                <div id="contacts-filter-summary" class="font-semibold text-slate-600">
-                  Loading contacts...
+              <div class="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                <div class="sm:col-span-3">
+                  <textarea id="broadcast-direct-numbers" rows="3"
+                            placeholder="Examples: +8801711223344, +14155550199&#10;Or one per line with optional name: Alice, +8801711223355"
+                            class="w-full px-3.5 py-2.5 rounded-2xl border border-slate-200 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"></textarea>
                 </div>
-                <div class="flex flex-wrap items-center gap-1.5">
-                  <button id="btn-select-matching-contacts" type="button" data-action="select-matching-contacts"
-                          class="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold transition cursor-pointer">
-                    ✓ Select Matching
-                  </button>
-                  <button type="button" data-action="deselect-matching-contacts"
-                          class="px-2.5 py-1 bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 rounded-lg text-xs font-semibold transition cursor-pointer">
-                    Unselect Matching
-                  </button>
-                  <button id="btn-toggle-selected-contacts-only" type="button" data-action="toggle-selected-contacts-only"
-                          class="px-2.5 py-1 bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 rounded-lg text-xs font-semibold transition cursor-pointer">
-                    ☑️ Selected Only
-                  </button>
-                  <button type="button" data-action="select-all-contacts"
-                          class="px-2.5 py-1 bg-slate-200/70 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold transition cursor-pointer">
-                    Select All
-                  </button>
-                  <button type="button" data-action="deselect-all-contacts"
-                          class="px-2.5 py-1 bg-slate-200/70 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold transition cursor-pointer">
-                    Clear All
-                  </button>
+                <div class="bg-slate-50 p-3 rounded-2xl border border-slate-200 flex flex-col justify-center">
+                  <label for="direct-numbers-country-code" class="block text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-1">Country Code (Optional)</label>
+                  <input id="direct-numbers-country-code" type="text" placeholder="e.g. 880"
+                         class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-mono bg-white focus:outline-none">
+                  <p class="text-[10px] text-slate-400 mt-1 leading-snug">Prepends prefix if number starts with 0 (e.g. 017... → +88017...)</p>
                 </div>
-              </div>
-
-              <!-- Contacts List with Multi-Checkbox -->
-              <div id="broadcast-contacts-list" class="max-h-80 overflow-y-auto space-y-1.5 p-2 border border-slate-100 rounded-2xl bg-slate-50/50">
-                <div class="py-8 text-center text-slate-400 text-xs">Loading contacts...</div>
               </div>
             </div>
           </div>
@@ -804,57 +727,6 @@
                   </tr>
                 </thead>
                 <tbody id="groups-table-body"></tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-
-
-        <!-- ========================================================= -->
-        <!-- PANEL 3B: INDIVIDUAL WHATSAPP CONTACTS DIRECTORY -->
-        <!-- ========================================================= -->
-        <div id="panel-contacts" class="tab-panel hidden space-y-6">
-          <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-            <div>
-              <div class="flex items-center gap-2">
-                <h2 class="text-xl font-extrabold text-slate-900 tracking-tight">Individual WhatsApp Users</h2>
-                <span id="contacts-total-count" class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-50 text-blue-700">0 Users</span>
-              </div>
-              <p class="text-xs text-slate-500">Manage, search, paste, and import private phone number lists to message individual users directly.</p>
-            </div>
-            <div class="flex flex-wrap items-center gap-2">
-              <button type="button" data-action="open-quick-paste-contacts-modal" class="px-3 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition shadow-sm flex items-center gap-1.5 cursor-pointer">
-                <span>📋</span> Quick-Paste Numbers
-              </button>
-              <button type="button" data-action="open-add-contact-modal" class="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer">
-                <span>➕</span> Add User
-              </button>
-              <button type="button" data-action="open-import-contacts-modal" class="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer">
-                <span>📥</span> Import File (.txt / .csv)
-              </button>
-            </div>
-          </div>
-
-          <div class="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
-            <div class="p-3 border-b border-slate-100 flex flex-col sm:flex-row items-center justify-between gap-3">
-              <input id="contacts-dir-search" type="text" placeholder="Search users by name or phone number..."
-                     class="px-3 py-2 rounded-xl border border-slate-200 text-xs w-full sm:max-w-xs focus:outline-none">
-              <select id="contacts-dir-category-filter" class="px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white cursor-pointer">
-                <option value="All">All Categories</option>
-              </select>
-            </div>
-            <div class="overflow-x-auto">
-              <table class="w-full text-left text-sm">
-                <thead class="bg-slate-50 text-[11px] font-bold text-slate-500 uppercase tracking-wider border-b border-slate-200">
-                  <tr>
-                    <th class="px-4 py-3">#</th>
-                    <th class="px-4 py-3">User / Contact Name</th>
-                    <th class="px-4 py-3">Phone Number</th>
-                    <th class="px-4 py-3">Category</th>
-                    <th class="px-4 py-3 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody id="contacts-table-body"></tbody>
               </table>
             </div>
           </div>
@@ -1033,9 +905,9 @@
         <span class="text-lg">👥</span>
         <span class="text-[10px]">Groups</span>
       </button>
-      <button type="button" data-tab="contacts" class="mobile-nav-tab flex flex-col items-center text-xs font-semibold text-slate-400 p-1 cursor-pointer">
-        <span class="text-lg">👤</span>
-        <span class="text-[10px]">Users</span>
+      <button type="button" data-tab="history" class="admin-only mobile-nav-tab flex flex-col items-center text-xs font-semibold text-slate-400 p-1 cursor-pointer">
+        <span class="text-lg">📊</span>
+        <span class="text-[10px]">History</span>
       </button>
       <button type="button" data-action="open-wa-modal" class="flex flex-col items-center text-xs font-semibold text-slate-400 p-1 cursor-pointer">
         <span class="text-lg">📱</span>
@@ -1054,7 +926,6 @@
           <button type="button" data-tab="broadcast" class="w-full text-left py-2 font-medium text-sm text-slate-700 cursor-pointer">🚀 Broadcast</button>
           <button type="button" data-tab="templates" class="w-full text-left py-2 font-medium text-sm text-slate-700 cursor-pointer">📋 Templates</button>
           <button type="button" data-tab="groups" class="w-full text-left py-2 font-medium text-sm text-slate-700 cursor-pointer">👥 WhatsApp Groups</button>
-          <button type="button" data-tab="contacts" class="w-full text-left py-2 font-medium text-sm text-slate-700 cursor-pointer">👤 Individual Users</button>
           <button type="button" data-tab="history" class="admin-only w-full text-left py-2 font-medium text-sm text-slate-700 cursor-pointer">📊 History</button>
           <div class="admin-only pt-3 border-t border-slate-100">
             <div class="text-[10px] font-bold text-purple-600 uppercase mb-2">Admin Tools</div>
@@ -1480,183 +1351,6 @@
 
 
   <!-- ============================================================= -->
-  <!-- MODAL: QUICK-PASTE INDIVIDUAL NUMBERS / CONTACTS -->
-  <!-- ============================================================= -->
-  <div id="quick-paste-contacts-modal" class="hidden fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="w-full max-w-lg bg-white rounded-3xl p-6 shadow-2xl border border-slate-200">
-      <div class="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
-        <div class="flex items-center gap-2">
-          <span class="text-xl">👤</span>
-          <h3 class="font-extrabold text-slate-900 text-base">Paste Individual Numbers / Contacts</h3>
-        </div>
-        <button type="button" data-action="close-quick-paste-contacts-modal" class="text-slate-400 hover:text-slate-700 text-lg cursor-pointer">✕</button>
-      </div>
-
-      <form id="quick-paste-contacts-form" class="space-y-4">
-        <div>
-          <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">Paste Numbers or "Name, Phone" (One per line)</label>
-          <p class="text-[11px] text-slate-400 mb-2">Supports plain numbers (+8801711223344) or comma-separated lines (Alice, +8801711223344, VIP). Duplicates match automatically and get selected.</p>
-          <textarea id="quick-paste-contacts-textarea" rows="7" required
-                    placeholder="+8801711000001&#10;John Doe, +8801711000002, VIP&#10;Jane Smith, +14155550199, Clients"
-                    class="w-full px-4 py-3 rounded-2xl border border-slate-200 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500/20"></textarea>
-        </div>
-
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">Default Country Code (Optional)</label>
-            <input id="quick-paste-contacts-country" type="text" placeholder="e.g. 880 (for 017... numbers)"
-                   class="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm font-mono focus:outline-none">
-          </div>
-          <div>
-            <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">Category Tag</label>
-            <input id="quick-paste-contacts-category" type="text" value="Pasted" placeholder="e.g. Customers, VIP"
-                   class="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none">
-          </div>
-        </div>
-
-        <div class="pt-3 border-t border-slate-100 flex justify-end gap-2">
-          <button type="button" data-action="close-quick-paste-contacts-modal" class="px-4 py-2 rounded-xl text-slate-600 text-xs font-bold hover:bg-slate-100 cursor-pointer">
-            Cancel
-          </button>
-          <button type="submit" class="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition shadow-sm cursor-pointer">
-            Match &amp; Select Users
-          </button>
-        </div>
-      </form>
-    </div>
-  </div>
-
-
-  <!-- ============================================================= -->
-  <!-- MODAL: ADD SINGLE INDIVIDUAL USER -->
-  <!-- ============================================================= -->
-  <div id="add-contact-modal" class="hidden fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="w-full max-w-md bg-white rounded-3xl p-6 shadow-2xl border border-slate-200">
-      <div class="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
-        <h3 class="font-extrabold text-slate-900 text-base">Add Individual WhatsApp User</h3>
-        <button type="button" data-action="close-add-contact-modal" class="text-slate-400 hover:text-slate-700 text-lg cursor-pointer">✕</button>
-      </div>
-
-      <form id="add-contact-form" class="space-y-4">
-        <div>
-          <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">Phone Number (With Country Code)</label>
-          <input id="add-contact-phone" type="text" required placeholder="e.g. +8801711223344"
-                 class="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm font-mono focus:outline-none">
-        </div>
-
-        <div>
-          <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">Contact Name (Optional)</label>
-          <input id="add-contact-name" type="text" placeholder="e.g. Sarah Ahmed"
-                 class="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none">
-        </div>
-
-        <div>
-          <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">Category</label>
-          <input id="add-contact-category" type="text" value="General" placeholder="e.g. VIP, Customers, Team"
-                 class="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none">
-        </div>
-
-        <div class="pt-3 border-t border-slate-100 flex justify-end gap-2">
-          <button type="button" data-action="close-add-contact-modal" class="px-4 py-2 rounded-xl text-slate-600 text-xs font-bold hover:bg-slate-100 cursor-pointer">
-            Cancel
-          </button>
-          <button type="submit" class="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition cursor-pointer">
-            Save User
-          </button>
-        </div>
-      </form>
-    </div>
-  </div>
-
-
-  <!-- ============================================================= -->
-  <!-- MODAL: EDIT INDIVIDUAL USER -->
-  <!-- ============================================================= -->
-  <div id="edit-contact-modal" class="hidden fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="w-full max-w-md bg-white rounded-3xl p-6 shadow-2xl border border-slate-200">
-      <div class="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
-        <h3 class="font-extrabold text-slate-900 text-base">Edit Individual User</h3>
-        <button type="button" data-action="close-edit-contact-modal" class="text-slate-400 hover:text-slate-700 text-lg cursor-pointer">✕</button>
-      </div>
-
-      <form id="edit-contact-form" class="space-y-4">
-        <input id="edit-contact-id" type="hidden">
-        <div>
-          <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">Phone Number (With Country Code)</label>
-          <input id="edit-contact-phone" type="text" required
-                 class="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm font-mono focus:outline-none">
-        </div>
-
-        <div>
-          <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">Contact Name</label>
-          <input id="edit-contact-name" type="text" required
-                 class="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none">
-        </div>
-
-        <div>
-          <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">Category</label>
-          <input id="edit-contact-category" type="text"
-                 class="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none">
-        </div>
-
-        <div class="pt-3 border-t border-slate-100 flex justify-end gap-2">
-          <button type="button" data-action="close-edit-contact-modal" class="px-4 py-2 rounded-xl text-slate-600 text-xs font-bold hover:bg-slate-100 cursor-pointer">
-            Cancel
-          </button>
-          <button type="submit" class="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition cursor-pointer">
-            Update User
-          </button>
-        </div>
-      </form>
-    </div>
-  </div>
-
-
-  <!-- ============================================================= -->
-  <!-- MODAL: IMPORT CONTACTS FILE (.txt / .csv) -->
-  <!-- ============================================================= -->
-  <div id="import-contacts-modal" class="hidden fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="w-full max-w-md bg-white rounded-3xl p-6 shadow-2xl border border-slate-200">
-      <div class="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
-        <h3 class="font-extrabold text-slate-900 text-base">Bulk Import Individual Numbers</h3>
-        <button type="button" data-action="close-import-contacts-modal" class="text-slate-400 hover:text-slate-700 text-lg cursor-pointer">✕</button>
-      </div>
-
-      <form id="import-contacts-form" class="space-y-4">
-        <div>
-          <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">Upload .txt or .csv File</label>
-          <input name="contactsFile" type="file" required accept=".txt,.csv"
-                 class="w-full text-xs text-slate-500 file:mr-4 file:py-2.5 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100 cursor-pointer">
-          <p class="text-[11px] text-slate-400 mt-1">Accepts one phone number per line, or CSV rows ("Name, Phone, Category").</p>
-        </div>
-
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">Country Code (Optional)</label>
-            <input name="countryCode" type="text" placeholder="e.g. 880"
-                   class="w-full px-4 py-2 rounded-xl border border-slate-200 text-sm font-mono focus:outline-none">
-          </div>
-          <div>
-            <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">Category / Tag</label>
-            <input name="category" type="text" placeholder="e.g. Customers" value="Imported"
-                   class="w-full px-4 py-2 rounded-xl border border-slate-200 text-sm focus:outline-none">
-          </div>
-        </div>
-
-        <div class="pt-3 border-t border-slate-100 flex justify-end gap-2">
-          <button type="button" data-action="close-import-contacts-modal" class="px-4 py-2 rounded-xl text-slate-600 text-xs font-bold hover:bg-slate-100 cursor-pointer">
-            Cancel
-          </button>
-          <button type="submit" class="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition cursor-pointer">
-            Import Numbers
-          </button>
-        </div>
-      </form>
-    </div>
-  </div>
-
-
-  <!-- ============================================================= -->
   <!-- MODAL: IMPORT GROUPS FILE (.txt / .csv) -->
   <!-- ============================================================= -->
   <div id="import-groups-modal" class="hidden fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4">
@@ -1764,9 +1458,9 @@
   </div>
 
   <!-- Scripts (Versioned with cache-busting) -->
-  <script src="/js/api.js?v=1.4.0"></script>
-  <script src="/js/socket.js?v=1.4.0"></script>
-  <script src="/js/app.js?v=1.4.0"></script>
+  <script src="/js/api.js?v=1.5.0"></script>
+  <script src="/js/socket.js?v=1.5.0"></script>
+  <script src="/js/app.js?v=1.5.0"></script>
 
   <!-- Inline Fail-Safe Direct Login Helper Functions (CSP-clean listeners) -->
   <script>

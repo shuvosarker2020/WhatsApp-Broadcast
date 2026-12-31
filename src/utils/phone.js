@@ -2,7 +2,7 @@ const { cleanText } = require('./security');
 
 /**
  * Normalize a phone number or WhatsApp JID into pure E.164 digits (without '+').
- * Optionally prepends `defaultCountryCode` when the input starts with a single '0'.
+ * Optionally prepends `defaultCountryCode` when the input starts with '0'.
  * Returns { phoneNumber, jid } or null if the input is not a valid 7-15 digit number.
  */
 function normalizePhoneNumber(rawInput, defaultCountryCode = '') {
@@ -10,7 +10,6 @@ function normalizePhoneNumber(rawInput, defaultCountryCode = '') {
   let value = String(rawInput).trim();
   if (!value) return null;
 
-  // Strip JID suffix if someone pasted a full WhatsApp JID like 8801711223344@s.whatsapp.net
   if (value.includes('@')) {
     value = value.split('@')[0];
   }
@@ -18,11 +17,9 @@ function normalizePhoneNumber(rawInput, defaultCountryCode = '') {
     value = value.split(':')[0];
   }
 
-  // Keep only digits
   let digits = value.replace(/\D/g, '');
   if (!digits) return null;
 
-  // Convert international double-zero prefix (00...) to plain digits
   if (digits.startsWith('00')) {
     digits = digits.slice(2);
   }
@@ -32,7 +29,6 @@ function normalizePhoneNumber(rawInput, defaultCountryCode = '') {
     digits = cleanCc + digits.slice(1);
   }
 
-  // Strip remaining leading zeros (invalid in E.164 country codes)
   digits = digits.replace(/^0+/, '');
 
   if (digits.length < 7 || digits.length > 15) {
@@ -46,7 +42,7 @@ function normalizePhoneNumber(rawInput, defaultCountryCode = '') {
 }
 
 /**
- * Check if a token looks like a phone number (primarily digits/separators, 7-15 digits).
+ * Check if a token looks like a phone number (7-15 digits without multi-letter words).
  */
 function looksLikePhoneToken(token) {
   if (!token) return false;
@@ -59,26 +55,19 @@ function looksLikePhoneToken(token) {
 }
 
 /**
- * Parse a pasted or imported contact line into { contactName, phoneNumber, jid, category }.
- * Supports:
- * - "+8801711223344"
- * - "Alice, +8801711223344"
- * - "Alice, +8801711223344, VIP"
- * - "+8801711223344, Alice, VIP"
- * - "Alice | +8801711223344" / "Alice <+8801711223344>" / tab / semicolon separated
+ * Parse a single line into { contactName, phoneNumber, jid }.
  */
-function parseContactLine(rawLine, defaultCategory = 'Imported', defaultCountryCode = '') {
+function parseContactLine(rawLine, defaultCountryCode = '') {
   const line = String(rawLine || '').trim();
   if (!line) return null;
 
   // Skip obvious CSV headers
-  if (/^(name|contact|contact[_\s]*name)\s*[,;\t|]/i.test(line)) {
+  if (/^(name|contact|contact[_\s]*name|phone|number)\s*[,;\t|]/i.test(line)) {
     return null;
   }
 
   let contactName = '';
   let rawPhone = '';
-  let category = defaultCategory || 'Imported';
 
   const angleMatch = /^(.+?)\s*<([^>]+)>\s*$/.exec(line);
   if (angleMatch) {
@@ -91,11 +80,9 @@ function parseContactLine(rawLine, defaultCategory = 'Imported', defaultCountryC
     } else if (looksLikePhoneToken(parts[0]) && !looksLikePhoneToken(parts[1])) {
       rawPhone = parts[0];
       contactName = parts[1];
-      if (parts[2]) category = parts[2];
     } else {
       contactName = parts[0];
       rawPhone = parts[1];
-      if (parts[2]) category = parts[2];
     }
   } else {
     rawPhone = line;
@@ -106,18 +93,86 @@ function parseContactLine(rawLine, defaultCategory = 'Imported', defaultCountryC
     return null;
   }
 
-  const cleanedName = cleanText(contactName) || `+${normalized.phoneNumber}`;
-  const cleanedCat = cleanText(category) || 'General';
-
   return {
-    contactName: cleanedName,
+    contactName: cleanText(contactName) || `+${normalized.phoneNumber}`,
     phoneNumber: normalized.phoneNumber,
-    jid: normalized.jid,
-    category: cleanedCat
+    jid: normalized.jid
   };
+}
+
+/**
+ * Parse raw textarea / CSV / array input containing single or multiple WhatsApp numbers/contacts.
+ * Supports:
+ * - Single phone number: "+8801711223344"
+ * - Comma/semicolon separated numbers on one line: "+8801711000001, +8801711000002"
+ * - Multiple lines with optional names: "Alice, +8801711000003" or "+8801711000003, Alice"
+ * Returns { recipients, invalidEntries }.
+ */
+function parseDirectRecipientInput(rawInput, defaultCountryCode = '') {
+  if (!rawInput) return { recipients: [], invalidEntries: [] };
+
+  const lines = Array.isArray(rawInput)
+    ? rawInput.map(v => String(v || '').trim()).filter(Boolean)
+    : String(rawInput).split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+
+  const recipients = [];
+  const invalidEntries = [];
+  const seenPhones = new Set();
+
+  for (const line of lines) {
+    // Skip CSV header rows
+    if (/^(name|contact|contact[_\s]*name|phone|number)\s*([,;\t|].*)?$/i.test(line)) {
+      continue;
+    }
+
+    // If the line splits by comma/semicolon into multiple phone tokens (e.g. "+88017..., +88018..."), parse each one
+    if (/[,;]/.test(line)) {
+      const parts = line.split(/[,;]+/).map(p => p.trim()).filter(Boolean);
+      const allPartsLookLikeNumbers = parts.length > 1 && parts.every(p => looksLikePhoneToken(p));
+      if (allPartsLookLikeNumbers) {
+        for (const token of parts) {
+          const norm = normalizePhoneNumber(token, defaultCountryCode);
+          if (norm) {
+            if (!seenPhones.has(norm.phoneNumber)) {
+              seenPhones.add(norm.phoneNumber);
+              recipients.push({
+                id: null,
+                recipientType: 'individual',
+                name: `+${norm.phoneNumber}`,
+                jid: norm.jid,
+                phone: norm.phoneNumber
+              });
+            }
+          } else {
+            invalidEntries.push(token);
+          }
+        }
+        continue;
+      }
+    }
+
+    const parsed = parseContactLine(line, defaultCountryCode);
+    if (parsed) {
+      if (!seenPhones.has(parsed.phoneNumber)) {
+        seenPhones.add(parsed.phoneNumber);
+        recipients.push({
+          id: null,
+          recipientType: 'individual',
+          name: parsed.contactName,
+          jid: parsed.jid,
+          phone: parsed.phoneNumber
+        });
+      }
+    } else {
+      invalidEntries.push(line);
+    }
+  }
+
+  return { recipients, invalidEntries };
 }
 
 module.exports = {
   normalizePhoneNumber,
-  parseContactLine
+  parseContactLine,
+  parseDirectRecipientInput
 };

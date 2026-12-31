@@ -621,13 +621,6 @@ class WhatsAppUserSession {
               jid: entry.jid,
               expiresAt: Date.now() + 30 * 60 * 1000
             });
-            try {
-              db.prepare(`
-                UPDATE individual_contacts
-                SET contact_jid = ?, updated_at = CURRENT_TIMESTAMP
-                WHERE user_id = ? AND phone_number = ?
-              `).run(entry.jid, this.userId, phoneNumber);
-            } catch (_) {}
             return entry.jid;
           }
         }

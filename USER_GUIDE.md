@@ -1,6 +1,6 @@
 # WhatsBroadcast Enterprise — Step-by-Step User & Admin Guide
 
-Complete operating manual for **WhatsBroadcast Enterprise** (`v1.0.7`) on desktop and mobile browsers.
+Complete operating manual for **WhatsBroadcast Enterprise** (`v1.0.8`) on desktop and mobile browsers.
 
 ---
 
@@ -11,7 +11,7 @@ Complete operating manual for **WhatsBroadcast Enterprise** (`v1.0.7`) on deskto
 | **Sign In & Own Password** | Yes (Desktop & Mobile) | Yes (Desktop & Mobile) |
 | **Templates & `.txt` / Images / Docs** | **Read-Only** — sees and sends **only templates mapped to their own account** | Creates/edits `.txt`, text, image, document, video & audio templates and assigns **Map to Users** |
 | **WhatsApp Account (QR Scan)** | Links & uses **own** WhatsApp number privately | Links own WhatsApp + views **Live WhatsApp Sessions (All Users)** & force-disconnects sessions |
-| **Groups & Individual Users** | Manages, searches, pastes, imports & sends to **own** groups and **individual phone numbers** | Manages, searches, pastes, imports & sends to own groups and individual phone numbers |
+| **Groups & Individual Numbers** | Manages & sends to **own** WhatsApp groups and/or **typed/pasted WhatsApp phone numbers** | Manages & sends to own WhatsApp groups and/or **typed/pasted WhatsApp phone numbers** |
 | **Live Broadcast Progress** | Sees **only own** running broadcast | Sees **only own** running broadcast |
 | **History & Reports / CSV Export** | Hidden (Admin Only) | Full access across all users & itemized CSV export |
 | **Database Backup & User Admin** | Hidden (Admin Only) | Manual & daily backups, user accounts, security audit trail |
@@ -28,8 +28,8 @@ Use this workflow to connect your WhatsApp number, pick an Administrator-approve
 3. Click **Sign In to Portal**.
    > Default sample operator login on fresh installs: `dispatcher` / `User@123456` (ask your Administrator to change initial passwords after first login).
 4. **Navigation**:
-   - **Desktop**: Use the left sidebar (**Broadcast Dispatcher**, **Templates Library**, **WhatsApp Groups**, **Individual Users**, **Device Manager**).
-   - **Mobile**: Use the bottom dock (**Dispatch**, **Templates**, **Groups**, **Users**, **WhatsApp**) or tap the `☰` menu at the top-left.
+   - **Desktop**: Use the left sidebar (**Broadcast Dispatcher**, **Templates Library**, **WhatsApp Groups**, **Device Manager**).
+   - **Mobile**: Use the bottom dock (**Dispatch**, **Templates**, **Groups**, **WhatsApp**) or tap the `☰` menu at the top-left.
 
 ---
 
@@ -58,29 +58,28 @@ For message integrity and security, Normal Users **cannot edit or rewrite** offi
 
 ---
 
-### Step 4: Search & Select Target Recipients (Groups, Individual Users, or Both)
-Under **Step 2: Select Target Groups & Individual Users**, choose your target mode at the top-right of Step 2:
-- **`👥 Groups`** — Send to WhatsApp groups only.
-- **`👤 Individual Users`** — Send private 1-to-1 WhatsApp messages directly to multiple phone numbers / saved contacts.
-- **`🌐 Both`** — Send to checked WhatsApp groups **and** checked individual users in one broadcast.
+### Step 4: Select WhatsApp Groups &/or Enter Individual Phone Numbers
+Under **Step 2: Select WhatsApp Groups &/or Enter Phone Numbers**, you can target **Groups**, **Direct Individual Phone Numbers**, or **Both** at once:
 
-#### Sending to WhatsApp Groups (`👥 Groups`)
+#### Option A — Select WhatsApp Groups
 Choose any combination of the methods below:
 - **Sync Live Groups (`🔄 Sync Live`)**: Pulls all active WhatsApp groups from your linked phone into your directory.
 - **Search by Name or List (`🔍 Find Group`)**: Type any keyword or comma-separated list (`VIP, Team Alpha, Dhaka`), filter by Category, click **Find Group**, then click **`✓ Select Matching`** (or **`Unselect Matching`**).
 - **Bulk Selection Tools**: **`☑️ Selected Only`**, **`Select All`**, **`Clear All`**.
 - **Paste Group Names (`📋 Paste Group Text`)**, **Load `.txt` / `.csv` (`📥 Load .txt Groups`)**, or **Add Single Group (`➕ Add Group`)**.
 
-#### Sending to Individual Multiple Users (`👤 Individual Users`)
-1. Click **`👤 Individual Users`** (or **`🌐 Both`**) in Step 2 — or manage your phone book anytime under the **Individual Users** tab (`👤 Users`).
-2. Add or load recipients using any option:
-   - **Paste Multiple Numbers / Names (`📋 Paste Numbers / Names`)**: Paste one entry per line (`+8801711000001` or `Alice, +8801711000002, VIP`). Optionally enter a **Default Country Code** (e.g. `880` to auto-convert `017...` local numbers) -> click **Match & Select Users**.
-   - **Load `.txt` / `.csv` File (`📥 Load .txt / .csv Numbers`)**: Import plain phone lists or CSV rows (`Name, Phone, Category`).
-   - **Add Single User (`➕ Add User`)**: Enter Phone Number with country code, optional Contact Name, and Category.
-3. Search or filter your contact list (`🔍 Find User`), then use **`✓ Select Matching`**, **`☑️ Selected Only`**, **`Select All`**, or **`Clear All`**.
+#### Option B — Send Directly to Individual or Multiple WhatsApp Numbers (No Contact Saving Required)
+Scroll to **📱 Or Send Directly to Individual / Multiple WhatsApp Numbers (Optional)** inside Step 2:
+1. Type or paste phone numbers directly into the box in any format:
+   - Single number: `+8801711223344`
+   - Comma-separated multiple numbers: `+8801711000001, +8801711000002`
+   - Line-by-line numbers or with optional names: `Alice, +8801711000003`
+   - Or click **`📥 Load .txt / .csv`** to load a `.txt` or `.csv` file straight into the box.
+2. *(Optional)* Enter **Country Code** (for example `880`) if your list uses local `017...` numbers starting with `0` — it auto-converts `01711223344` to `+8801711223344`.
+3. Watch the **`0 Numbers`** badge update live with your valid number count (click **Clear** anytime to wipe the box).
 4. During live delivery, the gateway verifies whether each phone number is registered on WhatsApp (`+... is not registered on WhatsApp` is logged cleanly if invalid).
 
-Check the **`Total Selected`** badge in Step 2 before moving to Step 3.
+Check the selected Groups badge and **`Numbers`** badge in Step 2 (and the Step 3 button count) before clicking Launch.
 
 ---
 
