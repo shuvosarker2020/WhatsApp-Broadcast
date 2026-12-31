@@ -14,11 +14,74 @@ function parseOptionalNonNegativeInt(val) {
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
 }
 
+function parseIdArray(rawVal) {
+  if (!rawVal) return [];
+  let list = [];
+  if (typeof rawVal === 'string') {
+    try {
+      list = JSON.parse(rawVal);
+    } catch (_) {
+      list = rawVal.split(',').map(s => parseInt(s.trim(), 10));
+    }
+  } else if (Array.isArray(rawVal)) {
+    list = rawVal;
+  }
+  return Array.from(new Set(
+    (Array.isArray(list) ? list : [])
+      .map(n => parseInt(n, 10))
+      .filter(n => Number.isInteger(n) && n > 0)
+  ));
+}
+
+function resolveUserTargetRecipients(userId, groupIds, contactIds) {
+  const targetList = [];
+
+  if (groupIds.length > 0) {
+    const placeholders = groupIds.map(() => '?').join(',');
+    const groups = db.prepare(`
+      SELECT id, group_name, group_jid
+      FROM group_contacts
+      WHERE user_id = ? AND is_active = 1 AND id IN (${placeholders})
+    `).all(userId, ...groupIds);
+
+    for (const g of groups) {
+      targetList.push({
+        id: g.id,
+        recipientType: 'group',
+        name: g.group_name,
+        jid: g.group_jid,
+        phone: null
+      });
+    }
+  }
+
+  if (contactIds.length > 0) {
+    const placeholders = contactIds.map(() => '?').join(',');
+    const contacts = db.prepare(`
+      SELECT id, contact_name, phone_number, contact_jid
+      FROM individual_contacts
+      WHERE user_id = ? AND is_active = 1 AND id IN (${placeholders})
+    `).all(userId, ...contactIds);
+
+    for (const c of contacts) {
+      targetList.push({
+        id: c.id,
+        recipientType: 'individual',
+        name: c.contact_name,
+        jid: c.contact_jid || `${c.phone_number}@s.whatsapp.net`,
+        phone: c.phone_number
+      });
+    }
+  }
+
+  return targetList;
+}
+
 // POST /api/broadcast/start: Enqueue a broadcast job
-// Strict security: User provides ONLY templateId and groupIds/groupList. No message text accepted!
+// Strict security: User provides ONLY templateId and owned groupIds / contactIds. No message text accepted!
 router.post('/start', requireAuth, broadcastLimiter, async (req, res) => {
   try {
-    const { templateId, groupIds, delayMs, concurrency } = req.body;
+    const { templateId, groupIds: rawGroupIds, contactIds: rawContactIds, delayMs, concurrency } = req.body;
 
     if (!templateId) {
       return res.status(400).json({ success: false, message: 'Template ID is required.' });
@@ -36,27 +99,24 @@ router.post('/start', requireAuth, broadcastLimiter, async (req, res) => {
       }
     }
 
-    if (!groupIds || !Array.isArray(groupIds) || groupIds.length === 0) {
-      return res.status(400).json({ success: false, message: 'Please select at least one WhatsApp group.' });
+    const groupIds = parseIdArray(rawGroupIds);
+    const contactIds = parseIdArray(rawContactIds);
+
+    if (groupIds.length === 0 && contactIds.length === 0) {
+      return res.status(400).json({ success: false, message: 'Please select at least one WhatsApp group or individual contact.' });
     }
 
-    // Fetch strictly this user's own groups from DB using parameterized query
-    const placeholders = groupIds.map(() => '?').join(',');
-    const groups = db.prepare(`
-      SELECT id, group_name, group_jid
-      FROM group_contacts
-      WHERE user_id = ? AND id IN (${placeholders})
-    `).all(req.user.id, ...groupIds);
-
-    if (groups.length === 0) {
-      return res.status(400).json({ success: false, message: 'No valid groups found for the selected IDs.' });
+    // Fetch strictly this user's own groups & individual contacts from DB
+    const targetList = resolveUserTargetRecipients(req.user.id, groupIds, contactIds);
+    if (targetList.length === 0) {
+      return res.status(400).json({ success: false, message: 'No valid groups or contacts found for the selected IDs.' });
     }
 
     // Enqueue job
     const jobState = await broadcastQueue.createJob({
       userId: req.user.id,
       templateId: parseInt(templateId, 10),
-      groupList: groups,
+      targetList,
       delayMs: parseOptionalNonNegativeInt(delayMs),
       concurrency: parseOptionalNonNegativeInt(concurrency)
     });
@@ -65,13 +125,13 @@ router.post('/start', requireAuth, broadcastLimiter, async (req, res) => {
       req.user.id,
       req.user.username,
       'BROADCAST_STARTED',
-      `Job #${jobState.id}: Template #${templateId} dispatched to ${groups.length} groups`,
+      `Job #${jobState.id}: Template #${templateId} dispatched to ${targetList.length} recipients (${groupIds.length} groups, ${contactIds.length} individuals)`,
       req.ip
     );
 
     res.json({
       success: true,
-      message: `Broadcast job #${jobState.id} queued successfully for ${groups.length} groups.`,
+      message: `Broadcast job #${jobState.id} queued successfully for ${targetList.length} recipients.`,
       job: {
         id: jobState.id,
         total: jobState.total,
@@ -89,20 +149,14 @@ router.post('/start', requireAuth, broadcastLimiter, async (req, res) => {
 // POST /api/broadcast/launch-direct: Admin / Direct broadcast with custom text, images, docs, videos, or audio (ADMIN ONLY)
 router.post('/launch-direct', requireAdmin, broadcastLimiter, upload.single('mediaFile'), async (req, res) => {
   try {
-    const { title, messageType = 'text', contentText, groupIds: rawGroupIds, delayMs, concurrency } = req.body;
+    const { title, messageType = 'text', contentText, groupIds: rawGroupIds, contactIds: rawContactIds, delayMs, concurrency } = req.body;
 
-    let groupIds = [];
-    if (typeof rawGroupIds === 'string') {
-      try { groupIds = JSON.parse(rawGroupIds); } catch (e) {
-        groupIds = rawGroupIds.split(',').map(s => parseInt(s.trim(), 10)).filter(n => !isNaN(n));
-      }
-    } else if (Array.isArray(rawGroupIds)) {
-      groupIds = rawGroupIds.map(n => parseInt(n, 10)).filter(n => !isNaN(n));
-    }
+    const groupIds = parseIdArray(rawGroupIds);
+    const contactIds = parseIdArray(rawContactIds);
 
-    if (!groupIds || groupIds.length === 0) {
+    if (groupIds.length === 0 && contactIds.length === 0) {
       if (req.file) fs.unlinkSync(req.file.path);
-      return res.status(400).json({ success: false, message: 'Please select at least one WhatsApp group.' });
+      return res.status(400).json({ success: false, message: 'Please select at least one WhatsApp group or individual contact.' });
     }
 
     if (!['text', 'image', 'document', 'video', 'audio'].includes(messageType)) {
@@ -140,6 +194,15 @@ router.post('/launch-direct', requireAdmin, broadcastLimiter, upload.single('med
       }
     }
 
+    // Validate target recipients owned by this admin BEFORE creating template record
+    const targetList = resolveUserTargetRecipients(req.user.id, groupIds, contactIds);
+    if (targetList.length === 0) {
+      if (req.file && fs.existsSync(req.file.path)) {
+        try { fs.unlinkSync(req.file.path); } catch (_) {}
+      }
+      return res.status(400).json({ success: false, message: 'No valid groups or contacts found for the selected IDs.' });
+    }
+
     const cleanTitle = title ? cleanText(title) : `Quick Broadcast - ${new Date().toLocaleDateString()}`;
     const cleanContent = contentText ? cleanText(contentText) : '';
 
@@ -163,23 +226,11 @@ router.post('/launch-direct', requireAdmin, broadcastLimiter, upload.single('med
 
     const templateId = tplResult.lastInsertRowid;
 
-    // Fetch targeted groups owned by this admin user
-    const placeholders = groupIds.map(() => '?').join(',');
-    const groups = db.prepare(`
-      SELECT id, group_name, group_jid
-      FROM group_contacts
-      WHERE user_id = ? AND id IN (${placeholders})
-    `).all(req.user.id, ...groupIds);
-
-    if (groups.length === 0) {
-      return res.status(400).json({ success: false, message: 'No valid groups found for the selected IDs.' });
-    }
-
     // Enqueue job
     const jobState = await broadcastQueue.createJob({
       userId: req.user.id,
       templateId,
-      groupList: groups,
+      targetList,
       delayMs: parseOptionalNonNegativeInt(delayMs),
       concurrency: parseOptionalNonNegativeInt(concurrency)
     });
@@ -188,13 +239,13 @@ router.post('/launch-direct', requireAdmin, broadcastLimiter, upload.single('med
       req.user.id,
       req.user.username,
       'DIRECT_BROADCAST_STARTED',
-      `Job #${jobState.id}: Direct ${messageType} dispatched to ${groups.length} groups`,
+      `Job #${jobState.id}: Direct ${messageType} dispatched to ${targetList.length} recipients`,
       req.ip
     );
 
     res.json({
       success: true,
-      message: `Direct broadcast job #${jobState.id} queued successfully for ${groups.length} groups.`,
+      message: `Direct broadcast job #${jobState.id} queued successfully for ${targetList.length} recipients.`,
       job: {
         id: jobState.id,
         total: jobState.total,

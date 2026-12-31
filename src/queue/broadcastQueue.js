@@ -32,7 +32,7 @@ class BroadcastQueue extends EventEmitter {
   }
 
   // Create a new broadcast job and enqueue it
-  async createJob({ userId, templateId, groupList, delayMs, concurrency }) {
+  async createJob({ userId, templateId, groupList, targetList, delayMs, concurrency }) {
     // 1. Fetch template strictly from DB (User CANNOT rewrite message!)
     const template = db.prepare(`
       SELECT id, title, message_type, content_text, file_path, file_name, file_mime
@@ -43,8 +43,35 @@ class BroadcastQueue extends EventEmitter {
       throw new Error('Template not found or has been deleted by an administrator.');
     }
 
-    if (!groupList || !Array.isArray(groupList) || groupList.length === 0) {
-      throw new Error('Please select at least one WhatsApp group.');
+    // Normalize either unified `targetList` or legacy `groupList`
+    const normalizedTargets = [];
+    if (Array.isArray(targetList) && targetList.length > 0) {
+      for (const item of targetList) {
+        if (!item) continue;
+        const recipientType = item.recipientType === 'individual' ? 'individual' : 'group';
+        const displayName = item.name || item.contact_name || item.group_name || (item.phone ? `+${item.phone}` : 'Unknown');
+        normalizedTargets.push({
+          id: item.id || null,
+          recipientType,
+          name: displayName,
+          jid: item.jid || item.contact_jid || item.group_jid || null,
+          phone: item.phone || item.phone_number || null
+        });
+      }
+    } else if (Array.isArray(groupList) && groupList.length > 0) {
+      for (const g of groupList) {
+        normalizedTargets.push({
+          id: g.id || null,
+          recipientType: 'group',
+          name: g.group_name || g.name || 'Unknown Group',
+          jid: g.group_jid || g.jid || null,
+          phone: null
+        });
+      }
+    }
+
+    if (normalizedTargets.length === 0) {
+      throw new Error('Please select at least one WhatsApp group or individual contact.');
     }
 
     const parsedDelay = typeof delayMs === 'number' ? delayMs : parseInt(delayMs, 10);
@@ -74,7 +101,7 @@ class BroadcastQueue extends EventEmitter {
       template.title,
       template.message_type,
       senderPhone,
-      groupList.length
+      normalizedTargets.length
     );
 
     const jobId = result.lastInsertRowid;
@@ -84,10 +111,10 @@ class BroadcastQueue extends EventEmitter {
       id: jobId,
       userId,
       template,
-      groupList, // Array of { id, group_name, group_jid }
+      groupList: normalizedTargets, // Unified list of { id, recipientType, name, jid, phone }
       delayMs: resolvedDelayMs,
       concurrency: resolvedConcurrency,
-      total: groupList.length,
+      total: normalizedTargets.length,
       current: 0,
       successCount: 0,
       failCount: 0,
@@ -99,12 +126,12 @@ class BroadcastQueue extends EventEmitter {
     this.jobs.set(jobId, jobState);
     this.queue.push(jobId);
 
-    logger.info(`[BroadcastQueue] Job #${jobId} enqueued for user ${userId} with ${groupList.length} groups.`);
+    logger.info(`[BroadcastQueue] Job #${jobId} enqueued for user ${userId} with ${normalizedTargets.length} recipients.`);
 
     this.emitSocket('broadcast:queued', {
       jobId,
       templateTitle: template.title,
-      totalGroups: groupList.length,
+      totalGroups: normalizedTargets.length,
       status: 'queued'
     }, userId);
 
@@ -153,35 +180,48 @@ class BroadcastQueue extends EventEmitter {
     `);
 
     const insertLog = db.prepare(`
-      INSERT INTO broadcast_logs (job_id, user_id, group_name, group_jid, status, error_message)
-      VALUES (?, ?, ?, ?, ?, ?)
+      INSERT INTO broadcast_logs (job_id, user_id, group_name, group_jid, recipient_type, status, error_message)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
     `);
 
     const workerCount = Math.min(Math.max(job.concurrency || 1, 1), job.groupList.length);
     let nextIndex = 0;
     let completedCount = 0;
 
-    logger.info(`[BroadcastQueue] Job #${job.id} running ${job.groupList.length} groups with concurrency=${workerCount}, delayMs=${job.delayMs}`);
+    logger.info(`[BroadcastQueue] Job #${job.id} running ${job.groupList.length} recipients with concurrency=${workerCount}, delayMs=${job.delayMs}`);
 
     const runWorker = async () => {
       while (!job.isCancelled) {
         const idx = nextIndex++;
         if (idx >= job.groupList.length) return;
 
-        const group = job.groupList[idx];
-        const groupName = group.group_name || group.name || 'Unknown Group';
-        let targetJid = group.group_jid || group.jid;
+        const target = job.groupList[idx];
+        const recipientType = target.recipientType === 'individual' ? 'individual' : 'group';
+        const recipientName = target.name || (target.phone ? `+${target.phone}` : 'Unknown Recipient');
+        const displayLabel = recipientType === 'individual' && target.phone && !recipientName.includes(target.phone)
+          ? `${recipientName} (+${target.phone})`
+          : recipientName;
+        let targetJid = target.jid || null;
         let itemStatus = 'success';
         let itemError = null;
+        const simFallbackJid = recipientType === 'individual'
+          ? (target.phone ? `${target.phone}@s.whatsapp.net` : 'simulated@s.whatsapp.net')
+          : 'simulated@g.us';
 
         try {
-          // Resolve JID strictly within this user's own WhatsApp groups/session
-          if (!targetJid || !targetJid.endsWith('@g.us')) {
-            targetJid = await baileysManager.resolveGroupJid(job.userId, groupName);
-          }
-
-          if (!targetJid && !baileysManager.isSimulationMode(job.userId)) {
-            throw new Error(`Could not find group JID for "${groupName}". Make sure your WhatsApp number is a member of this group.`);
+          if (recipientType === 'individual') {
+            targetJid = await baileysManager.resolveContactJid(job.userId, targetJid || target.phone);
+            if (!targetJid && !baileysManager.isSimulationMode(job.userId)) {
+              throw new Error(`Invalid phone number for "${recipientName}". Include country code.`);
+            }
+          } else {
+            // Resolve Group JID strictly within this user's own WhatsApp groups/session
+            if (!targetJid || !targetJid.endsWith('@g.us')) {
+              targetJid = await baileysManager.resolveGroupJid(job.userId, targetJid || recipientName);
+            }
+            if (!targetJid && !baileysManager.isSimulationMode(job.userId)) {
+              throw new Error(`Could not find group JID for "${recipientName}". Make sure your WhatsApp number is a member of this group.`);
+            }
           }
 
           // Format dynamic placeholders
@@ -192,39 +232,42 @@ class BroadcastQueue extends EventEmitter {
           const personalize = (text) => {
             if (!text) return '';
             return text
-              .replace(/\{group_name\}/gi, groupName)
-              .replace(/\{group\}/gi, groupName)
+              .replace(/\{group_name\}/gi, recipientName)
+              .replace(/\{group\}/gi, recipientName)
+              .replace(/\{name\}/gi, recipientName)
+              .replace(/\{phone\}/gi, target.phone ? `+${target.phone}` : '')
               .replace(/\{date\}/gi, formattedDate)
               .replace(/\{time\}/gi, formattedTime);
           };
 
           const personalizedContent = personalize(job.template.content_text);
+          const resolvedJid = targetJid || simFallbackJid;
 
           // Send exclusively through this user's own WhatsApp session
           if (job.template.message_type === 'image') {
             await baileysManager.sendImageMessage(
               job.userId,
-              targetJid || 'simulated@g.us',
+              resolvedJid,
               job.template.file_path,
               personalizedContent
             );
           } else if (job.template.message_type === 'video') {
             await baileysManager.sendVideoMessage(
               job.userId,
-              targetJid || 'simulated@g.us',
+              resolvedJid,
               job.template.file_path,
               personalizedContent
             );
           } else if (job.template.message_type === 'audio') {
             await baileysManager.sendAudioMessage(
               job.userId,
-              targetJid || 'simulated@g.us',
+              resolvedJid,
               job.template.file_path
             );
           } else if (job.template.message_type === 'document') {
             await baileysManager.sendDocumentMessage(
               job.userId,
-              targetJid || 'simulated@g.us',
+              resolvedJid,
               job.template.file_path,
               job.template.file_name,
               job.template.file_mime,
@@ -234,19 +277,19 @@ class BroadcastQueue extends EventEmitter {
             // Default text
             await baileysManager.sendTextMessage(
               job.userId,
-              targetJid || 'simulated@g.us',
+              resolvedJid,
               personalizedContent
             );
           }
 
           job.successCount++;
-          insertLog.run(job.id, job.userId, groupName, targetJid || 'simulated@g.us', 'success', null);
+          insertLog.run(job.id, job.userId, recipientName, resolvedJid, recipientType, 'success', null);
         } catch (sendErr) {
           job.failCount++;
           itemStatus = 'failed';
           itemError = sendErr.message || 'Unknown sending failure';
-          insertLog.run(job.id, job.userId, groupName, targetJid || null, 'failed', itemError);
-          logger.error(`[BroadcastQueue] Failed sending to group ${groupName}:`, itemError);
+          insertLog.run(job.id, job.userId, recipientName, targetJid || null, recipientType, 'failed', itemError);
+          logger.error(`[BroadcastQueue] Failed sending to ${recipientType} "${recipientName}":`, itemError);
         }
 
         completedCount++;
@@ -261,7 +304,8 @@ class BroadcastQueue extends EventEmitter {
           current: job.current,
           total: job.total,
           percentage: Math.round((job.current / job.total) * 100),
-          currentGroupName: groupName,
+          currentGroupName: displayLabel,
+          recipientType,
           successCount: job.successCount,
           failCount: job.failCount,
           lastStatus: itemStatus,

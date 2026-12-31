@@ -1,6 +1,6 @@
 # WhatsBroadcast Enterprise — Step-by-Step User & Admin Guide
 
-Complete operating manual for **WhatsBroadcast Enterprise** (`v1.0.6`) on desktop and mobile browsers.
+Complete operating manual for **WhatsBroadcast Enterprise** (`v1.0.7`) on desktop and mobile browsers.
 
 ---
 
@@ -11,7 +11,7 @@ Complete operating manual for **WhatsBroadcast Enterprise** (`v1.0.6`) on deskto
 | **Sign In & Own Password** | Yes (Desktop & Mobile) | Yes (Desktop & Mobile) |
 | **Templates & `.txt` / Images / Docs** | **Read-Only** — sees and sends **only templates mapped to their own account** | Creates/edits `.txt`, text, image, document, video & audio templates and assigns **Map to Users** |
 | **WhatsApp Account (QR Scan)** | Links & uses **own** WhatsApp number privately | Links own WhatsApp + views **Live WhatsApp Sessions (All Users)** & force-disconnects sessions |
-| **WhatsApp Groups Directory** | Manages, searches, pastes, imports & syncs **own** groups only | Manages, searches, pastes, imports & syncs own groups |
+| **Groups & Individual Users** | Manages, searches, pastes, imports & sends to **own** groups and **individual phone numbers** | Manages, searches, pastes, imports & sends to own groups and individual phone numbers |
 | **Live Broadcast Progress** | Sees **only own** running broadcast | Sees **only own** running broadcast |
 | **History & Reports / CSV Export** | Hidden (Admin Only) | Full access across all users & itemized CSV export |
 | **Database Backup & User Admin** | Hidden (Admin Only) | Manual & daily backups, user accounts, security audit trail |
@@ -28,8 +28,8 @@ Use this workflow to connect your WhatsApp number, pick an Administrator-approve
 3. Click **Sign In to Portal**.
    > Default sample operator login on fresh installs: `dispatcher` / `User@123456` (ask your Administrator to change initial passwords after first login).
 4. **Navigation**:
-   - **Desktop**: Use the left sidebar (**Broadcast Dispatcher**, **Templates Library**, **WhatsApp Groups**, **Device Manager**).
-   - **Mobile**: Use the bottom dock (**Dispatch**, **Templates**, **Groups**, **WhatsApp**) or tap the `☰` menu at the top-left.
+   - **Desktop**: Use the left sidebar (**Broadcast Dispatcher**, **Templates Library**, **WhatsApp Groups**, **Individual Users**, **Device Manager**).
+   - **Mobile**: Use the bottom dock (**Dispatch**, **Templates**, **Groups**, **Users**, **WhatsApp**) or tap the `☰` menu at the top-left.
 
 ---
 
@@ -58,39 +58,40 @@ For message integrity and security, Normal Users **cannot edit or rewrite** offi
 
 ---
 
-### Step 4: Search & Select Target WhatsApp Groups
-Under **Step 2: Select & Search WhatsApp Groups**, your private WhatsApp groups are listed with multi-select checkboxes.
+### Step 4: Search & Select Target Recipients (Groups, Individual Users, or Both)
+Under **Step 2: Select Target Groups & Individual Users**, choose your target mode at the top-right of Step 2:
+- **`👥 Groups`** — Send to WhatsApp groups only.
+- **`👤 Individual Users`** — Send private 1-to-1 WhatsApp messages directly to multiple phone numbers / saved contacts.
+- **`🌐 Both`** — Send to checked WhatsApp groups **and** checked individual users in one broadcast.
 
+#### Sending to WhatsApp Groups (`👥 Groups`)
 Choose any combination of the methods below:
-
 - **Sync Live Groups (`🔄 Sync Live`)**: Pulls all active WhatsApp groups from your linked phone into your directory.
-- **Search by Name or List (`🔍 Find Group`)**:
-  - Type any keyword (for example `Support` or `Sales`), **or** paste comma-separated keywords (for example `VIP, Team Alpha, Dhaka`).
-  - Optionally filter by the **Category** dropdown (`All Categories`).
-  - Click **Find Group**, then click **`✓ Select Matching`** to check all matching groups at once (or **`Unselect Matching`**).
-- **Bulk Selection Tools**:
-  - **`☑️ Selected Only`**: Show only currently checked groups to double-check before sending.
-  - **`Select All`**: Select every group in your directory (supports 1,000+ groups).
-  - **`Clear All`**: Uncheck all groups.
-- **Paste Group Names (`📋 Paste Group Text`)**:
-  - Copy group names (one per line) from Excel, Notepad, or WhatsApp -> paste into the box -> enter a Category Tag -> click **Match & Select for Broadcast**. Existing synced WhatsApp groups match automatically and get selected.
-- **Load `.txt` / `.csv` Group List (`📥 Load .txt Groups`)**:
-  - Pick a `.txt` or `.csv` file with one group name per line to import and select them.
-- **Add Single Group (`➕ Add Group`)**:
-  - Enter a Group Name (leave WhatsApp JID blank to auto-resolve against your synced WhatsApp groups).
+- **Search by Name or List (`🔍 Find Group`)**: Type any keyword or comma-separated list (`VIP, Team Alpha, Dhaka`), filter by Category, click **Find Group**, then click **`✓ Select Matching`** (or **`Unselect Matching`**).
+- **Bulk Selection Tools**: **`☑️ Selected Only`**, **`Select All`**, **`Clear All`**.
+- **Paste Group Names (`📋 Paste Group Text`)**, **Load `.txt` / `.csv` (`📥 Load .txt Groups`)**, or **Add Single Group (`➕ Add Group`)**.
 
-Check the **`Selected`** badge (e.g., `25 / 665 Selected`) in Step 2 before moving to Step 3.
+#### Sending to Individual Multiple Users (`👤 Individual Users`)
+1. Click **`👤 Individual Users`** (or **`🌐 Both`**) in Step 2 — or manage your phone book anytime under the **Individual Users** tab (`👤 Users`).
+2. Add or load recipients using any option:
+   - **Paste Multiple Numbers / Names (`📋 Paste Numbers / Names`)**: Paste one entry per line (`+8801711000001` or `Alice, +8801711000002, VIP`). Optionally enter a **Default Country Code** (e.g. `880` to auto-convert `017...` local numbers) -> click **Match & Select Users**.
+   - **Load `.txt` / `.csv` File (`📥 Load .txt / .csv Numbers`)**: Import plain phone lists or CSV rows (`Name, Phone, Category`).
+   - **Add Single User (`➕ Add User`)**: Enter Phone Number with country code, optional Contact Name, and Category.
+3. Search or filter your contact list (`🔍 Find User`), then use **`✓ Select Matching`**, **`☑️ Selected Only`**, **`Select All`**, or **`Clear All`**.
+4. During live delivery, the gateway verifies whether each phone number is registered on WhatsApp (`+... is not registered on WhatsApp` is logged cleanly if invalid).
+
+Check the **`Total Selected`** badge in Step 2 before moving to Step 3.
 
 ---
 
 ### Step 5: Choose Sending Speed & Launch Broadcast
 Under **Step 3**:
-1. **Simultaneous Groups**: Choose how many groups to send at the same time (`1 at a time`, `5 at once`, `10 at once (Fast)`, `20 at once (Turbo)`, or `50 at once (Max)`).
+1. **Simultaneous Recipients**: Choose how many groups or individual users to send at the same time (`1 at a time`, `5 at once`, `10 at once (Fast)`, `20 at once (Turbo)`, or `50 at once (Max)`).
 2. **Delay (Seconds)**:
    - Set `0` for instant zero-wait dispatch across workers.
    - Or set a small delay (e.g., `1`–`5` seconds) between batches when sending to very large lists if you want slower anti-ban pacing.
-3. Click **`🚀 Launch WhatsApp Broadcast (N Groups Selected)`**.
-4. Review the summary popup (**Title**, **Type**, **Attachment**, **Target Groups**, **Simultaneous**, **Delay**) and click **Confirm & Proceed** (`Send to N Groups`).
+3. Click **`🚀 Launch WhatsApp Broadcast (...)`**.
+4. Review the summary popup (**Title**, **Type**, **Attachment**, **Targets**, **Simultaneous**, **Delay**) and click **Confirm & Proceed** (`Send to N Recipients`).
 
 ---
 

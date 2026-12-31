@@ -13,6 +13,7 @@ const path = require('path');
 const config = require('../config/config');
 const logger = require('../utils/logger');
 const db = require('../db/database');
+const { normalizePhoneNumber } = require('../utils/phone');
 
 // KeepAlive connections hang on Meta WhatsApp CDN hosts in Node 24; use IPv4 non-keepAlive agent.
 const mediaHttpsAgent = new https.Agent({
@@ -131,6 +132,7 @@ class WhatsAppUserSession {
     this.maxReconnectAttempts = 5;
     this.cachedGroups = new Map(); // jid -> { id, subject }
     this.groupMetadataCache = new Map(); // jid -> { data, expiresAt }
+    this.verifiedContactCache = new Map(); // digits -> { jid, expiresAt }
     this.mediaCache = createMediaCache();
     this.mediaWarmPromises = new Map();
     this.baileysLogger = null;
@@ -531,6 +533,7 @@ class WhatsAppUserSession {
       this.reconnectAttempts = 0;
       this.cachedGroups.clear();
       this.groupMetadataCache.clear();
+      this.verifiedContactCache.clear();
       this.broadcastStatus();
       this.resolveQrWaiters();
       logger.info(`[WhatsApp User #${this.userId}] Disconnected and session cleared.`);
@@ -573,6 +576,70 @@ class WhatsAppUserSession {
     }
 
     return null;
+  }
+
+  async resolveContactJid(phoneOrJid) {
+    if (typeof phoneOrJid === 'string' && phoneOrJid.endsWith('@lid')) {
+      return phoneOrJid;
+    }
+
+    const normalized = normalizePhoneNumber(phoneOrJid);
+    if (!normalized) {
+      return null;
+    }
+
+    const { phoneNumber, jid: defaultJid } = normalized;
+
+    if (this.simulationMode) {
+      return defaultJid;
+    }
+
+    const cached = this.verifiedContactCache.get(phoneNumber);
+    if (cached && Date.now() < cached.expiresAt) {
+      return cached.jid;
+    }
+
+    if (this.sock && this.status === 'connected' && typeof this.sock.onWhatsApp === 'function') {
+      try {
+        const lookupPromise = this.sock.onWhatsApp(phoneNumber);
+        const timeoutPromise = new Promise((_, reject) =>
+          setTimeout(() => reject(new Error('onWhatsApp lookup timed out')), 5000)
+        );
+        const results = await Promise.race([lookupPromise, timeoutPromise]);
+
+        if (Array.isArray(results) && results.length > 0) {
+          const entry = results[0];
+          if (entry && entry.exists === false) {
+            throw new Error(`Phone number +${phoneNumber} is not registered on WhatsApp.`);
+          }
+          if (entry && entry.jid) {
+            if (this.verifiedContactCache.size >= 5000) {
+              const oldest = this.verifiedContactCache.keys().next().value;
+              if (oldest !== undefined) this.verifiedContactCache.delete(oldest);
+            }
+            this.verifiedContactCache.set(phoneNumber, {
+              jid: entry.jid,
+              expiresAt: Date.now() + 30 * 60 * 1000
+            });
+            try {
+              db.prepare(`
+                UPDATE individual_contacts
+                SET contact_jid = ?, updated_at = CURRENT_TIMESTAMP
+                WHERE user_id = ? AND phone_number = ?
+              `).run(entry.jid, this.userId, phoneNumber);
+            } catch (_) {}
+            return entry.jid;
+          }
+        }
+      } catch (err) {
+        if (err?.message && err.message.includes('not registered on WhatsApp')) {
+          throw err;
+        }
+        logger.debug(`[WhatsApp User #${this.userId}] onWhatsApp check fallback for +${phoneNumber}: ${err.message}`);
+      }
+    }
+
+    return defaultJid;
   }
 
   async sendTextMessage(targetJid, text) {
@@ -851,6 +918,10 @@ class MultiSessionBaileysManager {
 
   resolveGroupJid(userId, groupNameOrJid) {
     return this.getSession(userId).resolveGroupJid(groupNameOrJid);
+  }
+
+  resolveContactJid(userId, phoneOrJid) {
+    return this.getSession(userId).resolveContactJid(phoneOrJid);
   }
 
   sendTextMessage(userId, targetJid, text) {

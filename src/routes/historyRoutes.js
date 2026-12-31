@@ -49,7 +49,7 @@ router.get('/jobs/:id/logs', requireAdmin, (req, res) => {
   }
 
   const logs = db.prepare(`
-    SELECT id, group_name, group_jid, status, error_message, sent_at
+    SELECT id, group_name, group_jid, recipient_type, status, error_message, sent_at
     FROM broadcast_logs
     WHERE job_id = ?
     ORDER BY id ASC
@@ -83,16 +83,17 @@ router.get('/export/:jobId', requireAdmin, (req, res) => {
     return res.status(404).json({ success: false, message: 'Job not found.' });
   }
 
-  const logs = db.prepare('SELECT group_name, group_jid, status, error_message, sent_at FROM broadcast_logs WHERE job_id = ? ORDER BY id ASC').all(jobId);
+  const logs = db.prepare('SELECT group_name, group_jid, recipient_type, status, error_message, sent_at FROM broadcast_logs WHERE job_id = ? ORDER BY id ASC').all(jobId);
 
-  let csv = 'Group Name,WhatsApp JID,Delivery Status,Error Details,Timestamp\n';
+  let csv = 'Recipient Name,Target Type,WhatsApp JID / Phone,Delivery Status,Error Details,Timestamp\n';
   for (const log of logs) {
     const safeName = `"${(log.group_name || '').replace(/"/g, '""')}"`;
+    const safeType = `"${(log.recipient_type || 'group').replace(/"/g, '""')}"`;
     const safeJid = `"${(log.group_jid || '').replace(/"/g, '""')}"`;
     const safeStatus = log.status;
     const safeErr = `"${(log.error_message || '').replace(/"/g, '""')}"`;
     const safeTime = log.sent_at;
-    csv += `${safeName},${safeJid},${safeStatus},${safeErr},${safeTime}\n`;
+    csv += `${safeName},${safeType},${safeJid},${safeStatus},${safeErr},${safeTime}\n`;
   }
 
   res.setHeader('Content-Type', 'text/csv');

@@ -2,6 +2,13 @@
 
 All notable changes to **WhatsBroadcast Enterprise** are tracked here and tagged in GitHub (`vX.Y.Z`).
 
+## [1.0.7] - 2026-12-31
+### Added
+- Added **Individual Multiple Users (Phone Contacts) Messaging**:
+  - New per-user `individual_contacts` table + `/api/contacts` routes (`GET`, `POST`, `POST /quick-paste`, `POST /import`, `PUT /:id`, `DELETE /:id`) with E.164 phone normalization, optional country-code `0`-prefix expansion, and strict per-user isolation.
+  - Added live WhatsApp `onWhatsApp` verification & caching (`resolveContactJid`) in [baileysManager.js](src/whatsapp/baileysManager.js), unified group/individual dispatch (`groupIds` + `contactIds` + `{name}`/`{phone}` placeholders) in `broadcastRoutes.js` & `broadcastQueue.js`, and `recipient_type` (`group` / `individual`) tracking in history logs & CSV exports.
+  - Updated mobile & desktop UI (`public/index.html`, `public/js/app.js`, `public/js/api.js`) with Step 2 Target Mode switcher (**Groups** / **Individual Users** / **Both**), **Individual Users** directory tab (`👤 Individual Users`), bulk paste/CSV/single-add modals, and updated [USER_GUIDE.md](USER_GUIDE.md).
+
 ## [1.0.6] - 2026-12-24
 ### Fixed
 - Prevented Baileys WebSocket disconnects (`write ECONNABORTED` / `ECONNRESET` / `EPIPE` in `ws` `Sender.sendFrame`) from crashing Node (`server.js` + `baileysManager.js`) by attaching socket `'error'` listeners and suppressing transient network socket errors in `unhandledRejection` / `uncaughtException`.
