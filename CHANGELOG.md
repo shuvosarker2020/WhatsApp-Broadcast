@@ -2,6 +2,10 @@
 
 All notable changes to **WhatsBroadcast Enterprise** are tracked here and tagged in GitHub (`vX.Y.Z`).
 
+## [1.0.13] - 2026-12-31
+### Added
+- Added dashboard and login footer (`Developed by Subrata, NGNC`) with mobile bottom-dock clearance (`pb-24 md:pb-6`) in [public/index.html](public/index.html).
+
 ## [1.0.12] - 2026-12-31
 ### Changed
 - **Focused User Edit Strictly on Created Login Accounts**:

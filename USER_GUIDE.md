@@ -1,6 +1,6 @@
 # WhatsBroadcast — Quick Step-by-Step User Guide
 
-A simple, everyday guide for **Staff (Users)** and **Admins** (`v1.0.12`). Works on computer and mobile browsers.
+A simple, everyday guide for **Staff (Users)** and **Admins** (`v1.0.13`). Works on computer and mobile browsers.
 
 ---
 
