@@ -58,6 +58,59 @@ router.get('/', requireAuth, (req, res) => {
   });
 });
 
+// GET /api/groups/contacts: List ONLY this user's own synced WhatsApp contacts with search & pagination
+router.get('/contacts', requireAuth, (req, res) => {
+  const { search, all, limit = 200, offset = 0 } = req.query;
+  const userId = req.user.id;
+
+  let query = `
+    SELECT id, contact_name, phone_number, contact_jid, lid, source, is_active, created_at, updated_at
+    FROM whatsapp_contacts
+    WHERE user_id = ? AND is_active = 1
+  `;
+  const params = [userId];
+
+  if (search && String(search).trim()) {
+    const q = `%${String(search).trim()}%`;
+    query += ' AND (contact_name LIKE ? OR phone_number LIKE ? OR contact_jid LIKE ?)';
+    params.push(q, q, q);
+  }
+
+  query += ' ORDER BY LOWER(contact_name) ASC, id ASC';
+
+  if (!all) {
+    query += ' LIMIT ? OFFSET ?';
+    params.push(parseInt(limit, 10) || 200, parseInt(offset, 10) || 0);
+  }
+
+  const contacts = db.prepare(query).all(...params);
+
+  let countQuery = 'SELECT COUNT(*) as total FROM whatsapp_contacts WHERE user_id = ? AND is_active = 1';
+  const countParams = [userId];
+  if (search && String(search).trim()) {
+    const q = `%${String(search).trim()}%`;
+    countQuery += ' AND (contact_name LIKE ? OR phone_number LIKE ? OR contact_jid LIKE ?)';
+    countParams.push(q, q, q);
+  }
+  const total = db.prepare(countQuery).get(...countParams).total;
+
+  res.json({
+    success: true,
+    total,
+    contacts
+  });
+});
+
+// DELETE /api/groups/contacts/:id: Remove a synced WhatsApp contact owned by this user
+router.delete('/contacts/:id', requireAuth, (req, res) => {
+  const targetId = parseInt(req.params.id, 10);
+  const result = db.prepare('DELETE FROM whatsapp_contacts WHERE id = ? AND user_id = ?').run(targetId, req.user.id);
+  if (result.changes === 0) {
+    return res.status(404).json({ success: false, message: 'Contact not found in your directory.' });
+  }
+  res.json({ success: true, message: 'Contact removed.' });
+});
+
 // POST /api/groups: Add a single group for this user
 router.post('/', requireAuth, (req, res) => {
   const { groupName, groupJid, category } = req.body;
@@ -199,15 +252,23 @@ router.post('/import', requireAuth, upload.single('groupsFile'), (req, res) => {
   }
 });
 
-// POST /api/groups/sync: Sync participating groups directly from THIS user's own WhatsApp session
+// POST /api/groups/sync: Sync participating groups AND personal WhatsApp contacts directly from THIS user's own WhatsApp session
 router.post('/sync', requireAuth, async (req, res) => {
   try {
     const groups = await baileysManager.syncParticipatingGroups(req.user.id);
-    logAuditEvent(req.user.id, req.user.username, 'GROUPS_SYNCED', `Synced ${groups.length} live WhatsApp groups for user #${req.user.id}`, req.ip);
+    const contacts = await baileysManager.syncParticipatingContacts(req.user.id, { forceSnapshot: true });
+    logAuditEvent(
+      req.user.id,
+      req.user.username,
+      'GROUPS_SYNCED',
+      `Synced ${groups.length} live WhatsApp groups and ${contacts.length} WhatsApp contacts for user #${req.user.id}`,
+      req.ip
+    );
     res.json({
       success: true,
-      message: `Successfully synced ${groups.length} groups from WhatsApp.`,
-      count: groups.length
+      message: `Successfully synced ${groups.length} groups and ${contacts.length} WhatsApp contacts.`,
+      count: groups.length,
+      contactsCount: contacts.length
     });
   } catch (err) {
     res.status(400).json({

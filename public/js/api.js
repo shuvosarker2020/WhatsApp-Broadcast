@@ -150,10 +150,21 @@ const API = {
     });
   },
 
-  // Groups Endpoints
+  // Groups & Synced Contacts Endpoints
   async getGroups(params = {}) {
     const query = new URLSearchParams(params).toString();
     return await this.request(`/api/groups?${query}`);
+  },
+
+  async getSyncedContacts(params = {}) {
+    const query = new URLSearchParams(params).toString();
+    return await this.request(`/api/groups/contacts?${query}`);
+  },
+
+  async deleteSyncedContact(id) {
+    return await this.request(`/api/groups/contacts/${id}`, {
+      method: 'DELETE'
+    });
   },
 
   async addGroup(groupData) {
@@ -197,10 +208,10 @@ const API = {
   },
 
   // Broadcast Endpoints
-  async startBroadcast(templateId, groupIds, delayMs, concurrency, directNumbers = '', countryCode = '') {
+  async startBroadcast(templateId, groupIds, delayMs, concurrency, directNumbers = '', countryCode = '', contactIds = []) {
     return await this.request('/api/broadcast/start', {
       method: 'POST',
-      body: JSON.stringify({ templateId, groupIds, directNumbers, countryCode, delayMs, concurrency })
+      body: JSON.stringify({ templateId, groupIds, contactIds, directNumbers, countryCode, delayMs, concurrency })
     });
   },
 

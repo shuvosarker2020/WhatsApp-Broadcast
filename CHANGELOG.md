@@ -2,6 +2,13 @@
 
 All notable changes to **WhatsBroadcast Enterprise** are tracked here and tagged in GitHub (`vX.Y.Z`).
 
+## [1.0.9] - 2026-12-31
+### Added
+- **Automatic Synced WhatsApp Contacts (`whatsapp_contacts`)**:
+  - Hooked Baileys `messaging-history.set`, `contacts.upsert`, `contacts.update`, `chats.upsert`, and `lid-mapping.update` events plus full address-book snapshot sync (`resyncAppState(['critical_unblock_low'], true)`) inside `baileysManager.js` so each linked WhatsApp user automatically syncs saved contact names, phone numbers, and LID-resolved JIDs.
+  - Strictly isolated synced contacts per `user_id` (`GET /api/groups/contacts`, `DELETE /api/groups/contacts/:id`), and updated `POST /api/groups/sync` (`🔄 Sync Live`) to sync both participating groups and WhatsApp contacts together.
+  - Added **Step 2** view pills (`👥 WhatsApp Groups`, `👤 WhatsApp Contacts`, `🌐 All`) and **Groups & Contacts Directory** view toggle so users can search, filter, check synced WhatsApp contact names/numbers just like groups, combine groups + synced contacts + manual phone numbers in a single broadcast (`contactIds` + `groupIds` + `directNumbers` with automatic overlap deduplication), and send to any selection.
+
 ## [1.0.8] - 2026-12-31
 ### Changed & Simplified
 - Replaced the `v1.0.7` separate **Individual Users** directory tab, target mode toggle, and contact modals with the clean `v1.0.6` UI plus a lightweight **Direct Individual WhatsApp Numbers** input box right inside **Step 2** (`#broadcast-direct-numbers`, `#direct-numbers-country-code`, `#direct-numbers-file-input`).

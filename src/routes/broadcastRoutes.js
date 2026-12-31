@@ -34,8 +34,10 @@ function parseIdArray(rawVal) {
   ));
 }
 
-function resolveUserTargetRecipients(userId, groupIds, directNumbers, countryCode = '') {
+function resolveUserTargetRecipients(userId, groupIds, directNumbers, countryCode = '', contactIds = []) {
   const targetList = [];
+  const seenPhones = new Set();
+  const seenJids = new Set();
 
   if (groupIds.length > 0) {
     const placeholders = groupIds.map(() => '?').join(',');
@@ -56,29 +58,63 @@ function resolveUserTargetRecipients(userId, groupIds, directNumbers, countryCod
     }
   }
 
+  let syncedContactCount = 0;
+  if (contactIds.length > 0) {
+    const placeholders = contactIds.map(() => '?').join(',');
+    const syncedContacts = db.prepare(`
+      SELECT id, contact_name, phone_number, contact_jid
+      FROM whatsapp_contacts
+      WHERE user_id = ? AND is_active = 1 AND id IN (${placeholders})
+    `).all(userId, ...contactIds);
+
+    for (const c of syncedContacts) {
+      const cleanPhone = c.phone_number || (c.contact_jid && c.contact_jid.endsWith('@s.whatsapp.net') ? c.contact_jid.split('@')[0] : null);
+      if (cleanPhone) seenPhones.add(cleanPhone);
+      if (c.contact_jid) seenJids.add(c.contact_jid);
+      syncedContactCount++;
+      targetList.push({
+        id: c.id,
+        recipientType: 'individual',
+        name: c.contact_name,
+        jid: c.contact_jid,
+        phone: cleanPhone
+      });
+    }
+  }
+
   const { recipients: parsedIndividuals, invalidEntries } = parseDirectRecipientInput(directNumbers, countryCode);
   if (invalidEntries.length > 0) {
     throw new Error(`Invalid WhatsApp phone number(s): ${invalidEntries.slice(0, 3).join(', ')}. Include country code (7-15 digits) or set Country Code.`);
   }
 
+  let directCount = 0;
   for (const ind of parsedIndividuals) {
+    if ((ind.phone && seenPhones.has(ind.phone)) || (ind.jid && seenJids.has(ind.jid))) {
+      continue;
+    }
+    if (ind.phone) seenPhones.add(ind.phone);
+    if (ind.jid) seenJids.add(ind.jid);
+    directCount++;
     targetList.push(ind);
   }
 
   return {
     targetList,
     groupCount: targetList.filter(t => t.recipientType === 'group').length,
-    individualCount: parsedIndividuals.length
+    syncedContactCount,
+    directCount,
+    individualCount: syncedContactCount + directCount
   };
 }
 
 // POST /api/broadcast/start: Enqueue a broadcast job
-// Strict security: User selects owned groups and/or direct WhatsApp phone numbers + assigned templateId. No message text accepted!
+// Strict security: User selects owned groups, synced contacts, and/or direct WhatsApp phone numbers + assigned templateId. No message text accepted!
 router.post('/start', requireAuth, broadcastLimiter, async (req, res) => {
   try {
     const {
       templateId,
       groupIds: rawGroupIds,
+      contactIds: rawContactIds,
       directNumbers,
       countryCode,
       delayMs,
@@ -102,17 +138,19 @@ router.post('/start', requireAuth, broadcastLimiter, async (req, res) => {
     }
 
     const groupIds = parseIdArray(rawGroupIds);
-    const { targetList, groupCount, individualCount } = resolveUserTargetRecipients(
+    const contactIds = parseIdArray(rawContactIds);
+    const { targetList, groupCount, syncedContactCount, directCount } = resolveUserTargetRecipients(
       req.user.id,
       groupIds,
       directNumbers,
-      countryCode
+      countryCode,
+      contactIds
     );
 
     if (targetList.length === 0) {
       return res.status(400).json({
         success: false,
-        message: 'Please select at least one WhatsApp group or enter at least one WhatsApp phone number.'
+        message: 'Please select at least one WhatsApp group, synced contact, or enter at least one WhatsApp phone number.'
       });
     }
 
@@ -129,7 +167,7 @@ router.post('/start', requireAuth, broadcastLimiter, async (req, res) => {
       req.user.id,
       req.user.username,
       'BROADCAST_STARTED',
-      `Job #${jobState.id}: Template #${templateId} dispatched to ${targetList.length} recipients (${groupCount} groups, ${individualCount} numbers)`,
+      `Job #${jobState.id}: Template #${templateId} dispatched to ${targetList.length} recipients (${groupCount} groups, ${syncedContactCount} contacts, ${directCount} numbers)`,
       req.ip
     );
 
@@ -158,6 +196,7 @@ router.post('/launch-direct', requireAdmin, broadcastLimiter, upload.single('med
       messageType = 'text',
       contentText,
       groupIds: rawGroupIds,
+      contactIds: rawContactIds,
       directNumbers,
       countryCode,
       delayMs,
@@ -165,18 +204,20 @@ router.post('/launch-direct', requireAdmin, broadcastLimiter, upload.single('med
     } = req.body;
 
     const groupIds = parseIdArray(rawGroupIds);
-    const { targetList, groupCount, individualCount } = resolveUserTargetRecipients(
+    const contactIds = parseIdArray(rawContactIds);
+    const { targetList, groupCount, syncedContactCount, directCount } = resolveUserTargetRecipients(
       req.user.id,
       groupIds,
       directNumbers,
-      countryCode
+      countryCode,
+      contactIds
     );
 
     if (targetList.length === 0) {
       if (req.file) fs.unlinkSync(req.file.path);
       return res.status(400).json({
         success: false,
-        message: 'Please select at least one WhatsApp group or enter at least one WhatsApp phone number.'
+        message: 'Please select at least one WhatsApp group, synced contact, or enter at least one WhatsApp phone number.'
       });
     }
 
@@ -251,7 +292,7 @@ router.post('/launch-direct', requireAdmin, broadcastLimiter, upload.single('med
       req.user.id,
       req.user.username,
       'DIRECT_BROADCAST_STARTED',
-      `Job #${jobState.id}: Direct ${messageType} dispatched to ${targetList.length} recipients (${groupCount} groups, ${individualCount} numbers)`,
+      `Job #${jobState.id}: Direct ${messageType} dispatched to ${targetList.length} recipients (${groupCount} groups, ${syncedContactCount} contacts, ${directCount} numbers)`,
       req.ip
     );
 

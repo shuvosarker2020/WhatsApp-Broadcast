@@ -19,8 +19,12 @@ const App = {
     currentAttachedFile: null,
     templates: [],
     groups: [],
+    contacts: [],
     groupCategories: [],
     selectedGroupIds: new Set(),
+    selectedContactIds: new Set(),
+    step2Source: 'groups', // 'groups' | 'contacts' | 'all'
+    dirSource: 'groups',   // 'groups' | 'contacts'
     showSelectedOnly: false,
     groupRenderLimit: 200,
     dirRenderLimit: 200,
@@ -30,7 +34,8 @@ const App = {
       qrCode: null,
       connectedUser: null,
       simulationMode: false,
-      groupsCount: 0
+      groupsCount: 0,
+      contactsCount: 0
     },
     waPollTimer: null,
     isConnectingWa: false,
@@ -78,15 +83,17 @@ const App = {
     window.addEventListener('wa:status-change', (e) => {
       const prevStatus = this.state.waStatus.status;
       const prevGroupsCount = this.state.waStatus.groupsCount || 0;
+      const prevContactsCount = this.state.waStatus.contactsCount || 0;
       this.state.waStatus = e.detail;
       this.updateWaStatusBadge();
       this.updateQrModal();
 
-      // Reload groups automatically when WhatsApp connects or syncs participating groups
+      // Reload groups & synced contacts automatically when WhatsApp connects or syncs updates
       if (
         this.state.user &&
         ((prevStatus !== 'connected' && e.detail.status === 'connected') ||
-          (e.detail.groupsCount && e.detail.groupsCount !== prevGroupsCount))
+          (e.detail.groupsCount !== undefined && e.detail.groupsCount !== prevGroupsCount) ||
+          (e.detail.contactsCount !== undefined && e.detail.contactsCount !== prevContactsCount))
       ) {
         this.refreshGroupsData();
       }
@@ -167,6 +174,16 @@ const App = {
         else if (action === 'close-confirm-modal') { e.preventDefault(); this.closeConfirmModal(); }
         else if (action === 'accept-confirm-modal') { e.preventDefault(); this.acceptConfirmModal(); }
         else if (action === 'search-groups-now') { e.preventDefault(); this.filterBroadcastGroups(); }
+        else if (action === 'step2-switch-source') {
+          e.preventDefault();
+          const src = actionEl.getAttribute('data-source') || 'groups';
+          this.switchStep2Source(src);
+        }
+        else if (action === 'dir-switch-source') {
+          e.preventDefault();
+          const src = actionEl.getAttribute('data-source') || 'groups';
+          this.switchDirSource(src);
+        }
         else if (action === 'clear-group-search') { e.preventDefault(); this.clearGroupSearch(); }
         else if (action === 'select-matching-groups') { e.preventDefault(); this.selectMatchingGroups(); }
         else if (action === 'deselect-matching-groups') { e.preventDefault(); this.deselectMatchingGroups(); }
@@ -252,6 +269,11 @@ const App = {
           const id = parseInt(actionEl.getAttribute('data-id'), 10);
           if (!isNaN(id)) this.deleteGroup(id);
         }
+        else if (action === 'delete-synced-contact') {
+          e.preventDefault();
+          const id = parseInt(actionEl.getAttribute('data-id'), 10);
+          if (!isNaN(id)) this.deleteSyncedContact(id);
+        }
         else if (action === 'delete-backup') {
           e.preventDefault();
           const fn = actionEl.getAttribute('data-filename');
@@ -288,6 +310,14 @@ const App = {
         const id = parseInt(groupCb.getAttribute('data-group-id'), 10);
         if (!isNaN(id)) {
           this.toggleGroupSelection(id, groupCb);
+        }
+        return;
+      }
+      const contactCb = e.target.closest('input[type="checkbox"][data-contact-id]');
+      if (contactCb) {
+        const id = parseInt(contactCb.getAttribute('data-contact-id'), 10);
+        if (!isNaN(id)) {
+          this.toggleContactSelection(id, contactCb);
         }
       }
     });
@@ -593,9 +623,15 @@ const App = {
     this.state.selectedTemplateId = null;
     this.state.currentAttachedFile = null;
     this.state.groups = [];
+    this.state.contacts = [];
     this.state.groupCategories = [];
     this.state.selectedGroupIds = new Set();
+    this.state.selectedContactIds = new Set();
+    this.state.step2Source = 'groups';
+    this.state.dirSource = 'groups';
     this.state.showSelectedOnly = false;
+    this.updateStep2SourceTabs();
+    this.updateDirSourceTabs();
     this.state.activeJobId = null;
     this.state.usersList = [];
     this.state.waSessions = [];
@@ -851,13 +887,17 @@ const App = {
       try {
         const res = await API.getWhatsAppStatus();
         const prevStatus = this.state.waStatus.status;
-        const changed = res.status !== this.state.waStatus.status || res.qrCode !== this.state.waStatus.qrCode;
+        const prevGroupsCount = this.state.waStatus.groupsCount || 0;
+        const prevContactsCount = this.state.waStatus.contactsCount || 0;
+        const changed = res.status !== this.state.waStatus.status || res.qrCode !== this.state.waStatus.qrCode ||
+          res.groupsCount !== prevGroupsCount || res.contactsCount !== prevContactsCount;
         this.state.waStatus = res;
         if (changed) {
           this.updateWaStatusBadge();
           this.updateQrModal();
         }
-        if (prevStatus !== 'connected' && res.status === 'connected') {
+        if ((prevStatus !== 'connected' && res.status === 'connected') ||
+            res.groupsCount !== prevGroupsCount || res.contactsCount !== prevContactsCount) {
           this.refreshGroupsData();
         }
       } catch (_) {}
@@ -992,10 +1032,26 @@ const App = {
   // -------------------------------------------------------------
   async refreshGroupsData() {
     try {
-      const groupsRes = await API.getGroups({ all: 'true' });
+      const [groupsRes, contactsRes] = await Promise.all([
+        API.getGroups({ all: 'true' }),
+        API.getSyncedContacts({ all: 'true' }).catch(() => ({ contacts: [] }))
+      ]);
       this.state.groups = groupsRes.groups || [];
+      this.state.contacts = contactsRes.contacts || [];
       this.state.groupCategories = groupsRes.categories || [];
+
+      const validGroupIds = new Set(this.state.groups.map(g => g.id));
+      for (const id of Array.from(this.state.selectedGroupIds)) {
+        if (!validGroupIds.has(id)) this.state.selectedGroupIds.delete(id);
+      }
+      const validContactIds = new Set(this.state.contacts.map(c => c.id));
+      for (const id of Array.from(this.state.selectedContactIds)) {
+        if (!validContactIds.has(id)) this.state.selectedContactIds.delete(id);
+      }
+
       this.populateCategoryFilters();
+      this.updateStep2SourceTabs();
+      this.updateDirSourceTabs();
       this.filterBroadcastGroups();
       if (this.state.currentTab === 'groups') {
         this.filterGroupsDirectory();
@@ -1023,9 +1079,10 @@ const App = {
 
   async loadBroadcastView() {
     try {
-      const [templatesRes, groupsRes, activeRes] = await Promise.all([
+      const [templatesRes, groupsRes, contactsRes, activeRes] = await Promise.all([
         API.getTemplates(),
         API.getGroups({ all: 'true' }),
+        API.getSyncedContacts({ all: 'true' }).catch(() => ({ contacts: [] })),
         API.getActiveJobs()
       ]);
 
@@ -1033,8 +1090,10 @@ const App = {
       this.renderTemplateSelector();
 
       this.state.groups = groupsRes.groups || [];
+      this.state.contacts = contactsRes.contacts || [];
       this.state.groupCategories = groupsRes.categories || [];
       this.populateCategoryFilters();
+      this.updateStep2SourceTabs();
       this.filterBroadcastGroups();
 
       if (activeRes.activeJobs && activeRes.activeJobs.length > 0) {
@@ -1296,31 +1355,6 @@ const App = {
     reader.readAsText(file);
   },
 
-  importContactsFileDirect(event) {
-    const file = event.target.files?.[0];
-    if (!file) return;
-
-    const reader = new FileReader();
-    reader.onload = async (e) => {
-      const content = e.target.result || '';
-      event.target.value = '';
-      try {
-        this.showToast(`Reading ${file.name} and matching contacts...`, 'info');
-        const res = await API.quickPasteContacts(content, 'Imported');
-        this.showToast(res.message, 'success');
-
-        await this.refreshContactsData();
-        if (res.contactIds && Array.isArray(res.contactIds)) {
-          res.contactIds.forEach(id => this.state.selectedContactIds.add(id));
-        }
-        this.renderBroadcastContacts();
-      } catch (err) {
-        this.showToast(err.message, 'error');
-      }
-    };
-    reader.readAsText(file);
-  },
-
   async openSaveTemplateModal() {
     const contentText = document.getElementById('broadcast-message-text')?.value.trim() || '';
     const messageType = this.state.broadcastMessageType || 'text';
@@ -1516,6 +1550,10 @@ const App = {
     return this.matchesTextFilter([group.group_name, group.group_jid, group.category], rawQuery);
   },
 
+  matchesContactSearch(contact, rawQuery) {
+    return this.matchesTextFilter([contact.contact_name, contact.phone_number, contact.contact_jid, contact.source], rawQuery);
+  },
+
   countDirectNumbersInput() {
     const raw = document.getElementById('broadcast-direct-numbers')?.value || '';
     const cc = (document.getElementById('direct-numbers-country-code')?.value || '').replace(/\D/g, '');
@@ -1602,7 +1640,57 @@ const App = {
     reader.readAsText(file);
   },
 
+  switchStep2Source(source) {
+    this.state.step2Source = ['groups', 'contacts', 'all'].includes(source) ? source : 'groups';
+    this.state.groupRenderLimit = 200;
+    this.updateStep2SourceTabs();
+    this.filterBroadcastGroups();
+  },
+
+  updateStep2SourceTabs() {
+    const src = this.state.step2Source || 'groups';
+    const gCount = this.state.groups.length;
+    const cCount = this.state.contacts.length;
+
+    const gSpan = document.getElementById('step2-tab-groups-count');
+    const cSpan = document.getElementById('step2-tab-contacts-count');
+    const aSpan = document.getElementById('step2-tab-all-count');
+    if (gSpan) gSpan.textContent = String(gCount);
+    if (cSpan) cSpan.textContent = String(cCount);
+    if (aSpan) aSpan.textContent = String(gCount + cCount);
+
+    const activeClasses = {
+      groups: 'px-3.5 py-2 rounded-xl text-xs font-bold bg-white text-emerald-700 shadow-sm transition cursor-pointer flex items-center gap-1.5',
+      contacts: 'px-3.5 py-2 rounded-xl text-xs font-bold bg-white text-blue-700 shadow-sm transition cursor-pointer flex items-center gap-1.5',
+      all: 'px-3.5 py-2 rounded-xl text-xs font-bold bg-white text-purple-700 shadow-sm transition cursor-pointer flex items-center gap-1.5'
+    };
+    const idleClass = 'px-3.5 py-2 rounded-xl text-xs font-bold text-slate-600 hover:text-slate-900 transition cursor-pointer flex items-center gap-1.5';
+
+    ['groups', 'contacts', 'all'].forEach(key => {
+      const btn = document.getElementById(`step2-tab-${key}`);
+      if (btn) btn.className = src === key ? activeClasses[key] : idleClass;
+    });
+
+    const catFilter = document.getElementById('broadcast-group-category-filter');
+    if (catFilter) {
+      catFilter.classList.toggle('hidden', src === 'contacts');
+    }
+
+    const searchInput = document.getElementById('broadcast-group-search');
+    if (searchInput) {
+      if (src === 'contacts') {
+        searchInput.placeholder = 'Search synced WhatsApp contact by name or phone number...';
+      } else if (src === 'all') {
+        searchInput.placeholder = 'Search group name, WhatsApp contact name, or phone number...';
+      } else {
+        searchInput.placeholder = 'Search any group by name, keyword, or comma-separated list...';
+      }
+    }
+  },
+
   getFilteredBroadcastGroups() {
+    const src = this.state.step2Source || 'groups';
+    if (src === 'contacts') return [];
     const search = document.getElementById('broadcast-group-search')?.value || '';
     const cat = document.getElementById('broadcast-group-category-filter')?.value || 'All';
 
@@ -1613,41 +1701,84 @@ const App = {
     });
   },
 
+  getFilteredBroadcastContacts() {
+    const src = this.state.step2Source || 'groups';
+    if (src === 'groups') return [];
+    const search = document.getElementById('broadcast-group-search')?.value || '';
+
+    return this.state.contacts.filter(c => {
+      if (this.state.showSelectedOnly && !this.state.selectedContactIds.has(c.id)) return false;
+      return this.matchesContactSearch(c, search);
+    });
+  },
+
   renderBroadcastGroups() {
     const listEl = document.getElementById('broadcast-groups-list');
-    const summaryEl = document.getElementById('groups-filter-summary');
     const clearSearchBtn = document.getElementById('btn-clear-group-search');
     const searchVal = document.getElementById('broadcast-group-search')?.value || '';
+    const src = this.state.step2Source || 'groups';
 
     if (clearSearchBtn) {
       clearSearchBtn.classList.toggle('hidden', searchVal.trim().length === 0);
     }
 
-    const filtered = this.getFilteredBroadcastGroups();
-    this.updateGroupSelectionBadges(filtered.length);
-
-    if (summaryEl) {
-      summaryEl.textContent = `Showing ${filtered.length} of ${this.state.groups.length} groups • ${this.state.selectedGroupIds.size} selected`;
-    }
+    const filteredGroups = this.getFilteredBroadcastGroups();
+    const filteredContacts = this.getFilteredBroadcastContacts();
+    const totalFiltered = filteredGroups.length + filteredContacts.length;
+    this.updateGroupSelectionBadges(filteredGroups.length, filteredContacts.length);
 
     if (!listEl) return;
 
-    if (filtered.length === 0) {
+    if (totalFiltered === 0) {
+      const emptyLabel = src === 'contacts'
+        ? (this.state.contacts.length === 0
+            ? 'No WhatsApp contacts synced yet. Link WhatsApp and click "Sync Live" to load contacts.'
+            : `No WhatsApp contacts match "${escapeHtml(searchVal || 'your filter')}".`)
+        : `No ${src === 'all' ? 'groups or contacts' : 'groups'} match "${escapeHtml(searchVal || 'your filter')}".`;
       listEl.innerHTML = `
         <div class="py-10 text-center text-slate-400 text-xs space-y-2">
-          <div class="text-2xl">🔍</div>
-          <div>No groups match "${escapeHtml(searchVal || 'your filter')}".</div>
-          <div>Try a different search keyword, click "Paste Group Text", or click "Sync Live".</div>
+          <div class="text-2xl">${src === 'contacts' ? '👤' : '🔍'}</div>
+          <div>${emptyLabel}</div>
+          <div>Try a different search keyword, or click "🔄 Sync Live".</div>
         </div>
       `;
       return;
     }
 
-    const limit = this.state.groupRenderLimit || 200;
-    const visibleSlice = filtered.slice(0, limit);
-    const hasMore = filtered.length > visibleSlice.length;
+    const combined = [
+      ...filteredGroups.map(g => ({ kind: 'group', item: g })),
+      ...filteredContacts.map(c => ({ kind: 'contact', item: c }))
+    ];
 
-    listEl.innerHTML = visibleSlice.map(g => {
+    const limit = this.state.groupRenderLimit || 200;
+    const visibleSlice = combined.slice(0, limit);
+    const hasMore = combined.length > visibleSlice.length;
+
+    listEl.innerHTML = visibleSlice.map(entry => {
+      if (entry.kind === 'contact') {
+        const c = entry.item;
+        const isChecked = this.state.selectedContactIds.has(c.id);
+        const subtitle = c.phone_number
+          ? `+${escapeHtml(c.phone_number)} • ${escapeHtml(c.contact_jid)}`
+          : escapeHtml(c.contact_jid || '');
+        return `
+          <label data-contact-row="${c.id}" class="flex items-center gap-3 p-3 rounded-xl border transition cursor-pointer ${
+            isChecked ? 'bg-blue-50/70 border-blue-300' : 'bg-white border-slate-200 hover:bg-slate-50'
+          }">
+            <input type="checkbox" data-contact-id="${c.id}" ${isChecked ? 'checked' : ''}
+                   class="w-4 h-4 text-blue-600 rounded border-slate-300 focus:ring-blue-500 cursor-pointer shrink-0">
+            <div class="flex-1 min-w-0">
+              <div class="font-semibold text-slate-800 text-sm truncate">👤 ${escapeHtml(c.contact_name)}</div>
+              <div class="text-[11px] text-slate-500 truncate font-mono">${subtitle}</div>
+            </div>
+            <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-blue-50 text-blue-700 border border-blue-100 shrink-0">
+              WhatsApp Contact
+            </span>
+          </label>
+        `;
+      }
+
+      const g = entry.item;
       const isChecked = this.state.selectedGroupIds.has(g.id);
       return `
         <label data-group-row="${g.id}" class="flex items-center gap-3 p-3 rounded-xl border transition cursor-pointer ${
@@ -1668,30 +1799,49 @@ const App = {
       <div class="pt-2 pb-1 text-center">
         <button type="button" data-action="show-all-filtered-groups"
                 class="px-4 py-2 bg-white hover:bg-slate-100 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 cursor-pointer">
-          Show all ${filtered.length} matching groups (showing first ${visibleSlice.length})
+          Show all ${combined.length} matching entries (showing first ${visibleSlice.length})
         </button>
       </div>
     ` : '');
   },
 
-  updateGroupSelectionBadges(filteredCount = null) {
+  updateGroupSelectionBadges(filteredGroupsCount = null, filteredContactsCount = null) {
     const countBadge = document.getElementById('selected-groups-count-badge');
     const summaryEl = document.getElementById('groups-filter-summary');
     const matchBtn = document.getElementById('btn-select-matching-groups');
     const selOnlyBtn = document.getElementById('btn-toggle-selected-only');
-    const totalFiltered = filteredCount !== null ? filteredCount : this.getFilteredBroadcastGroups().length;
+    const src = this.state.step2Source || 'groups';
+
+    const gMatched = filteredGroupsCount !== null ? filteredGroupsCount : this.getFilteredBroadcastGroups().length;
+    const cMatched = filteredContactsCount !== null ? filteredContactsCount : this.getFilteredBroadcastContacts().length;
+    const totalFiltered = gMatched + cMatched;
+    const selGroups = this.state.selectedGroupIds.size;
+    const selContacts = this.state.selectedContactIds.size;
+    const totalSelected = selGroups + selContacts;
 
     if (countBadge) {
-      countBadge.textContent = `${this.state.selectedGroupIds.size} / ${this.state.groups.length} Selected`;
+      if (selGroups > 0 && selContacts > 0) {
+        countBadge.textContent = `${selGroups} Groups • ${selContacts} Contacts`;
+      } else if (selContacts > 0) {
+        countBadge.textContent = `${selContacts} / ${this.state.contacts.length} Contacts Selected`;
+      } else {
+        countBadge.textContent = `${selGroups} / ${this.state.groups.length} Groups Selected`;
+      }
     }
     if (summaryEl) {
-      summaryEl.textContent = `Showing ${totalFiltered} of ${this.state.groups.length} groups • ${this.state.selectedGroupIds.size} selected`;
+      if (src === 'contacts') {
+        summaryEl.textContent = `Showing ${cMatched} of ${this.state.contacts.length} WhatsApp contacts • ${selContacts} selected`;
+      } else if (src === 'all') {
+        summaryEl.textContent = `Showing ${gMatched} groups & ${cMatched} contacts • ${totalSelected} selected`;
+      } else {
+        summaryEl.textContent = `Showing ${gMatched} of ${this.state.groups.length} groups • ${selGroups} selected${selContacts > 0 ? ` (+${selContacts} contacts)` : ''}`;
+      }
     }
     if (matchBtn) {
       matchBtn.textContent = `✓ Select Matching (${totalFiltered})`;
     }
     if (selOnlyBtn) {
-      selOnlyBtn.textContent = `☑️ Selected Only (${this.state.selectedGroupIds.size})`;
+      selOnlyBtn.textContent = `☑️ Selected Only (${totalSelected})`;
       selOnlyBtn.className = this.state.showSelectedOnly
         ? 'px-2.5 py-1 bg-purple-600 text-white rounded-lg text-xs font-bold transition cursor-pointer'
         : 'px-2.5 py-1 bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 rounded-lg text-xs font-semibold transition cursor-pointer';
@@ -1726,6 +1876,32 @@ const App = {
     }
   },
 
+  toggleContactSelection(id, checkboxEl = null) {
+    let checked;
+    if (checkboxEl) {
+      checked = checkboxEl.checked;
+      if (checked) this.state.selectedContactIds.add(id);
+      else this.state.selectedContactIds.delete(id);
+
+      const row = checkboxEl.closest('[data-contact-row]');
+      if (row) {
+        row.classList.toggle('bg-blue-50/70', checked);
+        row.classList.toggle('border-blue-300', checked);
+        row.classList.toggle('bg-white', !checked);
+        row.classList.toggle('border-slate-200', !checked);
+      }
+      if (this.state.showSelectedOnly && !checked) {
+        this.renderBroadcastGroups();
+        return;
+      }
+      this.updateGroupSelectionBadges();
+    } else {
+      if (this.state.selectedContactIds.has(id)) this.state.selectedContactIds.delete(id);
+      else this.state.selectedContactIds.add(id);
+      this.renderBroadcastGroups();
+    }
+  },
+
   clearGroupSearch() {
     const searchInput = document.getElementById('broadcast-group-search');
     if (searchInput) searchInput.value = '';
@@ -1735,17 +1911,21 @@ const App = {
   },
 
   selectMatchingGroups() {
-    const filtered = this.getFilteredBroadcastGroups();
-    filtered.forEach(g => this.state.selectedGroupIds.add(g.id));
+    const fg = this.getFilteredBroadcastGroups();
+    const fc = this.getFilteredBroadcastContacts();
+    fg.forEach(g => this.state.selectedGroupIds.add(g.id));
+    fc.forEach(c => this.state.selectedContactIds.add(c.id));
     this.renderBroadcastGroups();
-    this.showToast(`Selected ${filtered.length} matching groups.`, 'info');
+    this.showToast(`Selected ${fg.length + fc.length} matching recipients.`, 'info');
   },
 
   deselectMatchingGroups() {
-    const filtered = this.getFilteredBroadcastGroups();
-    filtered.forEach(g => this.state.selectedGroupIds.delete(g.id));
+    const fg = this.getFilteredBroadcastGroups();
+    const fc = this.getFilteredBroadcastContacts();
+    fg.forEach(g => this.state.selectedGroupIds.delete(g.id));
+    fc.forEach(c => this.state.selectedContactIds.delete(c.id));
     this.renderBroadcastGroups();
-    this.showToast(`Deselected ${filtered.length} groups.`, 'info');
+    this.showToast(`Deselected ${fg.length + fc.length} recipients.`, 'info');
   },
 
   toggleSelectedOnlyFilter() {
@@ -1755,13 +1935,23 @@ const App = {
   },
 
   selectAllGroups() {
-    this.state.groups.forEach(g => this.state.selectedGroupIds.add(g.id));
+    const src = this.state.step2Source || 'groups';
+    let count = 0;
+    if (src === 'groups' || src === 'all') {
+      this.state.groups.forEach(g => this.state.selectedGroupIds.add(g.id));
+      count += this.state.groups.length;
+    }
+    if (src === 'contacts' || src === 'all') {
+      this.state.contacts.forEach(c => this.state.selectedContactIds.add(c.id));
+      count += this.state.contacts.length;
+    }
     this.renderBroadcastGroups();
-    this.showToast(`Selected all ${this.state.groups.length} groups.`, 'info');
+    this.showToast(`Selected ${count} ${src === 'contacts' ? 'contacts' : (src === 'all' ? 'groups & contacts' : 'groups')}.`, 'info');
   },
 
   deselectAllGroups() {
     this.state.selectedGroupIds.clear();
+    this.state.selectedContactIds.clear();
     this.state.showSelectedOnly = false;
     this.renderBroadcastGroups();
   },
@@ -1774,26 +1964,30 @@ const App = {
     const btnText = document.getElementById('launch-broadcast-btn-text');
     if (!btnText) return;
     const groupCount = this.state.selectedGroupIds.size;
+    const contactCount = this.state.selectedContactIds.size;
     const numberCount = this.countDirectNumbersInput();
-    if (groupCount > 0 && numberCount > 0) {
-      btnText.textContent = `Launch WhatsApp Broadcast (${groupCount} Groups + ${numberCount} Numbers)`;
-    } else if (numberCount > 0) {
-      btnText.textContent = `Launch WhatsApp Broadcast (${numberCount} Individual Number${numberCount === 1 ? '' : 's'})`;
-    } else {
-      btnText.textContent = `Launch WhatsApp Broadcast (${groupCount} Groups Selected)`;
-    }
+
+    const parts = [];
+    if (groupCount > 0) parts.push(`${groupCount} Group${groupCount === 1 ? '' : 's'}`);
+    if (contactCount > 0) parts.push(`${contactCount} Contact${contactCount === 1 ? '' : 's'}`);
+    if (numberCount > 0) parts.push(`${numberCount} Number${numberCount === 1 ? '' : 's'}`);
+
+    btnText.textContent = parts.length > 0
+      ? `Launch WhatsApp Broadcast (${parts.join(' + ')})`
+      : 'Launch WhatsApp Broadcast (0 Selected)';
   },
 
   async launchBroadcast() {
     const isAdmin = this.state.user?.role === 'admin';
     const selectedGroupIds = Array.from(this.state.selectedGroupIds);
+    const selectedContactIds = Array.from(this.state.selectedContactIds);
     const directNumbers = document.getElementById('broadcast-direct-numbers')?.value.trim() || '';
     const countryCode = document.getElementById('direct-numbers-country-code')?.value.trim() || '';
     const numberCount = this.countDirectNumbersInput();
-    const totalTargets = selectedGroupIds.length + numberCount;
+    const totalTargets = selectedGroupIds.length + selectedContactIds.length + numberCount;
 
     if (totalTargets === 0) {
-      this.showToast('Please select at least one WhatsApp group or enter at least one phone number in Step 2.', 'warning');
+      this.showToast('Please select at least one WhatsApp group, synced contact, or enter a phone number in Step 2.', 'warning');
       return;
     }
 
@@ -1837,6 +2031,7 @@ const App = {
     const delayLabel = delaySec === 0 ? '0s (No Wait)' : `${delaySec}s`;
     const targetBreakdown = [
       selectedGroupIds.length > 0 ? `${selectedGroupIds.length} Groups` : null,
+      selectedContactIds.length > 0 ? `${selectedContactIds.length} Synced Contacts` : null,
       numberCount > 0 ? `${numberCount} Individual Numbers` : null
     ].filter(Boolean).join(' + ');
     const summaryText = `Title: ${title}\nType: ${messageType.toUpperCase()}${attachmentLabel}\nTargets: ${targetBreakdown} (${totalTargets} total)\nSimultaneous: ${concurrency} at once | Delay: ${delayLabel}\n\nReady to dispatch?`;
@@ -1854,6 +2049,7 @@ const App = {
             formData.append('messageType', messageType);
             formData.append('contentText', contentText);
             formData.append('groupIds', JSON.stringify(selectedGroupIds));
+            formData.append('contactIds', JSON.stringify(selectedContactIds));
             formData.append('directNumbers', directNumbers);
             formData.append('countryCode', countryCode);
             formData.append('delayMs', delayMs);
@@ -1866,7 +2062,7 @@ const App = {
             }
             res = await API.launchDirectBroadcast(formData);
           } else {
-            res = await API.startBroadcast(this.state.selectedTemplateId, selectedGroupIds, delayMs, concurrency, directNumbers, countryCode);
+            res = await API.startBroadcast(this.state.selectedTemplateId, selectedGroupIds, delayMs, concurrency, directNumbers, countryCode, selectedContactIds);
           }
 
           this.state.activeJobId = res.job.id;
@@ -2041,31 +2237,6 @@ const App = {
           res.groupIds.forEach(id => this.state.selectedGroupIds.add(id));
         }
         this.renderBroadcastGroups();
-      } catch (err) {
-        this.showToast(err.message, 'error');
-      }
-    };
-    reader.readAsText(file);
-  },
-
-  importContactsFileDirect(event) {
-    const file = event.target.files?.[0];
-    if (!file) return;
-
-    const reader = new FileReader();
-    reader.onload = async (e) => {
-      const content = e.target.result || '';
-      event.target.value = '';
-      try {
-        this.showToast(`Reading ${file.name} and matching contacts...`, 'info');
-        const res = await API.quickPasteContacts(content, 'Imported');
-        this.showToast(res.message, 'success');
-
-        await this.refreshContactsData();
-        if (res.contactIds && Array.isArray(res.contactIds)) {
-          res.contactIds.forEach(id => this.state.selectedContactIds.add(id));
-        }
-        this.renderBroadcastContacts();
       } catch (err) {
         this.showToast(err.message, 'error');
       }
@@ -2356,14 +2527,59 @@ const App = {
   // -------------------------------------------------------------
   async loadGroupsView() {
     try {
-      const res = await API.getGroups({ all: 'true' });
-      this.state.groups = res.groups || [];
-      this.state.groupCategories = res.categories || [];
+      const [groupsRes, contactsRes] = await Promise.all([
+        API.getGroups({ all: 'true' }),
+        API.getSyncedContacts({ all: 'true' }).catch(() => ({ contacts: [] }))
+      ]);
+      this.state.groups = groupsRes.groups || [];
+      this.state.contacts = contactsRes.contacts || [];
+      this.state.groupCategories = groupsRes.categories || [];
       this.populateCategoryFilters();
+      this.updateStep2SourceTabs();
+      this.updateDirSourceTabs();
       this.filterGroupsDirectory();
     } catch (err) {
-      this.showToast('Failed to load groups: ' + err.message, 'error');
+      this.showToast('Failed to load groups & contacts: ' + err.message, 'error');
     }
+  },
+
+  switchDirSource(source) {
+    this.state.dirSource = source === 'contacts' ? 'contacts' : 'groups';
+    this.state.dirRenderLimit = 200;
+    this.updateDirSourceTabs();
+    this.filterGroupsDirectory();
+  },
+
+  updateDirSourceTabs() {
+    const src = this.state.dirSource || 'groups';
+    const gSpan = document.getElementById('dir-tab-groups-count');
+    const cSpan = document.getElementById('dir-tab-contacts-count');
+    if (gSpan) gSpan.textContent = String(this.state.groups.length);
+    if (cSpan) cSpan.textContent = String(this.state.contacts.length);
+
+    const groupsHeaderBadge = document.getElementById('groups-total-count');
+    const contactsHeaderBadge = document.getElementById('contacts-total-count');
+    if (groupsHeaderBadge) groupsHeaderBadge.textContent = `${this.state.groups.length} Groups`;
+    if (contactsHeaderBadge) contactsHeaderBadge.textContent = `${this.state.contacts.length} Contacts`;
+
+    const grpBtn = document.getElementById('dir-tab-groups');
+    const cntBtn = document.getElementById('dir-tab-contacts');
+    const activeGrp = 'px-3 py-1.5 rounded-lg text-xs font-bold bg-white text-emerald-700 shadow-sm transition cursor-pointer';
+    const activeCnt = 'px-3 py-1.5 rounded-lg text-xs font-bold bg-white text-blue-700 shadow-sm transition cursor-pointer';
+    const idleBtn = 'px-3 py-1.5 rounded-lg text-xs font-bold text-slate-600 hover:text-slate-900 transition cursor-pointer';
+
+    if (grpBtn) grpBtn.className = src === 'groups' ? activeGrp : idleBtn;
+    if (cntBtn) cntBtn.className = src === 'contacts' ? activeCnt : idleBtn;
+
+    const catFilter = document.getElementById('groups-dir-category-filter');
+    if (catFilter) catFilter.classList.toggle('hidden', src === 'contacts');
+
+    const colName = document.getElementById('dir-col-name');
+    const colJid = document.getElementById('dir-col-jid');
+    const colCat = document.getElementById('dir-col-cat');
+    if (colName) colName.textContent = src === 'contacts' ? 'Contact Name' : 'Group Name';
+    if (colJid) colJid.textContent = src === 'contacts' ? 'Phone / WhatsApp JID' : 'WhatsApp JID';
+    if (colCat) colCat.textContent = src === 'contacts' ? 'Source' : 'Category';
   },
 
   renderGroupsDirectory(groups) {
@@ -2377,7 +2593,7 @@ const App = {
       tbody.innerHTML = `
         <tr>
           <td colspan="5" class="py-12 text-center text-slate-400">
-            No groups match your filter. Click "Quick-Paste Groups", "Import File", or "Sync Live WhatsApp".
+            No groups match your filter. Click "Quick-Paste Groups", "Import File", or "Sync My WhatsApp".
           </td>
         </tr>
       `;
@@ -2417,10 +2633,65 @@ const App = {
     ` : '');
   },
 
-  filterGroupsDirectory() {
-    const search = document.getElementById('groups-dir-search')?.value || '';
-    const cat = document.getElementById('groups-dir-category-filter')?.value || 'All';
+  renderContactsDirectory(contacts) {
+    const tbody = document.getElementById('groups-table-body');
+    const contactsHeaderBadge = document.getElementById('contacts-total-count');
+    if (contactsHeaderBadge) contactsHeaderBadge.textContent = `${contacts.length} Contacts`;
+    if (!tbody) return;
 
+    if (contacts.length === 0) {
+      tbody.innerHTML = `
+        <tr>
+          <td colspan="5" class="py-12 text-center text-slate-400">
+            No synced WhatsApp contacts match your filter. Connect your WhatsApp and click "🔄 Sync My WhatsApp".
+          </td>
+        </tr>
+      `;
+      return;
+    }
+
+    const limit = this.state.dirRenderLimit || 200;
+    const slice = contacts.slice(0, limit);
+    const hasMore = contacts.length > slice.length;
+
+    tbody.innerHTML = slice.map((c, index) => `
+      <tr class="hover:bg-slate-50 transition border-b border-slate-100">
+        <td class="px-4 py-3 text-xs text-slate-400 font-mono">${index + 1}</td>
+        <td class="px-4 py-3 font-semibold text-slate-800 text-sm">👤 ${escapeHtml(c.contact_name)}</td>
+        <td class="px-4 py-3 text-xs font-mono text-slate-600">
+          ${c.phone_number ? `<span class="font-bold text-slate-800">+${escapeHtml(c.phone_number)}</span> <span class="text-slate-400">(${escapeHtml(c.contact_jid)})</span>` : escapeHtml(c.contact_jid)}
+        </td>
+        <td class="px-4 py-3">
+          <span class="px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-50 text-blue-700">${escapeHtml(c.source || 'WhatsApp Live')}</span>
+        </td>
+        <td class="px-4 py-3 text-right whitespace-nowrap">
+          <button type="button" data-action="delete-synced-contact" data-id="${c.id}" class="text-rose-600 hover:text-rose-800 text-xs font-semibold px-2 py-1 rounded hover:bg-rose-50 transition cursor-pointer">
+            Remove
+          </button>
+        </td>
+      </tr>
+    `).join('') + (hasMore ? `
+      <tr>
+        <td colspan="5" class="py-4 text-center bg-slate-50">
+          <button type="button" data-action="show-all-dir-groups"
+                  class="px-4 py-2 bg-white hover:bg-slate-100 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 cursor-pointer">
+            Show all ${contacts.length} contacts (showing first ${slice.length})
+          </button>
+        </td>
+      </tr>
+    ` : '');
+  },
+
+  filterGroupsDirectory() {
+    this.updateDirSourceTabs();
+    const search = document.getElementById('groups-dir-search')?.value || '';
+    if (this.state.dirSource === 'contacts') {
+      const filtered = this.state.contacts.filter(c => this.matchesContactSearch(c, search));
+      this.renderContactsDirectory(filtered);
+      return;
+    }
+
+    const cat = document.getElementById('groups-dir-category-filter')?.value || 'All';
     const filtered = this.state.groups.filter(g => {
       if (cat && cat !== 'All' && g.category !== cat) return false;
       return this.matchesGroupSearch(g, search);
@@ -2581,13 +2852,32 @@ const App = {
 
   async syncLiveGroups() {
     try {
-      this.showToast('Syncing participating groups from WhatsApp...', 'info');
+      this.showToast('Syncing WhatsApp groups & contacts from linked device...', 'info');
       const res = await API.syncGroups();
       this.showToast(res.message, 'success');
       await this.refreshGroupsData();
     } catch (err) {
       this.showToast(err.message, 'error');
     }
+  },
+
+  deleteSyncedContact(id) {
+    const c = this.state.contacts.find(x => x.id === id);
+    this.openConfirmModal(
+      'Remove Synced Contact',
+      `Remove "${c ? c.contact_name : 'this contact'}" from your synced WhatsApp contacts list?`,
+      async () => {
+        try {
+          await API.deleteSyncedContact(id);
+          this.state.selectedContactIds.delete(id);
+          this.showToast('Contact removed.', 'success');
+          await this.refreshGroupsData();
+        } catch (err) {
+          this.showToast(err.message, 'error');
+        }
+      },
+      'Remove Contact'
+    );
   },
 
   deleteGroup(id) {
@@ -2877,7 +3167,7 @@ const App = {
             ${s.connectedUser ? `+${escapeHtml(s.connectedUser)}` : (s.hasSavedSession ? '<span class="text-slate-400">Saved session (Offline)</span>' : '<span class="text-slate-300">-</span>')}
           </td>
           <td class="px-4 py-3 text-xs font-mono text-slate-600">
-            ${s.dbGroupsCount || 0} DB${s.cachedGroupsCount ? ` (${s.cachedGroupsCount} live)` : ''}
+            ${s.dbGroupsCount || 0} Groups${s.cachedGroupsCount ? ` (${s.cachedGroupsCount} live)` : ''} • ${s.dbContactsCount || 0} Contacts
           </td>
           <td class="px-4 py-3 text-right">
             ${

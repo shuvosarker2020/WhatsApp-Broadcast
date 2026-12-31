@@ -462,8 +462,109 @@ async function runTests() {
 
     console.log('✓ Direct individual/multiple WhatsApp numbers, phone parsing, RBAC & combined dispatch verified.');
 
+    // 13. Test Automatic Synced WhatsApp Contacts (PN + LID Merging, Per-User Isolation & Broadcast by contactIds)
+    console.log('Testing synced WhatsApp contacts ingest, LID->PN resolution, per-user isolation & broadcast...');
+    const baileysManager = require('./src/whatsapp/baileysManager');
+
+    await baileysManager.ingestWhatsAppContacts(normalUserId, [
+      { id: '8801711222333:0@s.whatsapp.net', name: 'Rafi Enterprise', lid: '111222333@lid' },
+      { id: '999888777@lid', name: 'Nadia Client', lid: '999888777@lid' },
+      { id: '444555666@lid' }, // nameless LID without PN -> should be ignored cleanly
+      { id: '120363000000009999@g.us', name: 'Some Group Should Skip' }
+    ], 'WhatsApp Live');
+
+    // Push-name chat update must NOT overwrite saved phonebook name "Rafi Enterprise"
+    await baileysManager.ingestWhatsAppContacts(normalUserId, [
+      { id: '8801711222333@s.whatsapp.net', notify: 'Random PushName' }
+    ], 'WhatsApp Chat');
+
+    // Resolve LID -> PN mapping for Nadia Client dynamically
+    await baileysManager.getSession(normalUserId).applyLidPnMappings([
+      { lid: '999888777@lid', pn: '8801811333444@s.whatsapp.net' }
+    ]);
+
+    // Seed a separate WhatsApp contact for user3 (reusing user3Id & user3Token from Test 11) to verify strict per-user privacy isolation
+    await baileysManager.ingestWhatsAppContacts(user3Id, [
+      { id: '8801911444555@s.whatsapp.net', name: 'Secret Contact User3' }
+    ], 'WhatsApp Live');
+
+    const user2ContactsRes = await request('/api/groups/contacts?all=true', {
+      headers: { Authorization: `Bearer ${userToken}` }
+    });
+    if (!user2ContactsRes.ok || user2ContactsRes.json.contacts.length !== 2) {
+      throw new Error(`Expected 2 synced contacts for dispatcher, got: ${JSON.stringify(user2ContactsRes.json)}`);
+    }
+
+    const rafi = user2ContactsRes.json.contacts.find(c => c.phone_number === '8801711222333');
+    const nadia = user2ContactsRes.json.contacts.find(c => c.phone_number === '8801811333444');
+    if (!rafi || rafi.contact_name !== 'Rafi Enterprise') {
+      throw new Error(`Expected saved name "Rafi Enterprise" preserved, got: ${JSON.stringify(rafi)}`);
+    }
+    if (!nadia || nadia.contact_name !== 'Nadia Client' || nadia.contact_jid !== '8801811333444@s.whatsapp.net') {
+      throw new Error(`Expected Nadia Client LID upgraded to PN JID, got: ${JSON.stringify(nadia)}`);
+    }
+    if (user2ContactsRes.json.contacts.some(c => c.contact_name.includes('User3'))) {
+      throw new Error('Privacy breach: dispatcher listed user3 synced WhatsApp contact!');
+    }
+
+    // Search filter on GET /api/groups/contacts & status/session counts
+    const searchContactRes = await request('/api/groups/contacts?search=Nadia', {
+      headers: { Authorization: `Bearer ${userToken}` }
+    });
+    if (!searchContactRes.ok || searchContactRes.json.contacts.length !== 1) {
+      throw new Error(`Contact search failed: ${JSON.stringify(searchContactRes.json)}`);
+    }
+    const user2StatusRes = await request('/api/whatsapp/status', { headers: { Authorization: `Bearer ${userToken}` } });
+    if (!user2StatusRes.ok || user2StatusRes.json.contactsCount !== 2) {
+      throw new Error(`Expected status.contactsCount=2, got: ${JSON.stringify(user2StatusRes.json)}`);
+    }
+
+    // Cross-user delete blocked (404) & Admin sessions list includes dbContactsCount
+    const user3ContactsRes = await request('/api/groups/contacts?all=true', {
+      headers: { Authorization: `Bearer ${user3Token}` }
+    });
+    const user3ContactId = user3ContactsRes.json.contacts[0]?.id;
+    const crossDel = await request(`/api/groups/contacts/${user3ContactId}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${userToken}` }
+    });
+    if (crossDel.status !== 404) {
+      throw new Error(`Expected 404 when dispatcher tries deleting user3 contact, got ${crossDel.status}`);
+    }
+
+    // Dispatch combined Groups + Synced Contact IDs + Direct Numbers (with overlap deduplicated!)
+    const syncedComboRes = await request('/api/broadcast/start', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${userToken}` },
+      body: JSON.stringify({
+        templateId,
+        groupIds: [targetGroups[0]],
+        contactIds: [rafi.id, nadia.id],
+        directNumbers: '+8801711222333\n+8801611555666', // 8801711222333 overlaps rafi -> deduplicated to 4 total
+        delayMs: 0,
+        concurrency: 4
+      })
+    });
+    if (!syncedComboRes.ok || syncedComboRes.json.job.total !== 4) {
+      throw new Error(`Combined group + synced contacts broadcast failed: ${JSON.stringify(syncedComboRes.json)}`);
+    }
+
+    let comboDone = false;
+    for (let i = 0; i < 20; i++) {
+      await new Promise(r => setTimeout(r, 500));
+      const st = await request(`/api/broadcast/status/${syncedComboRes.json.job.id}`, {
+        headers: { Authorization: `Bearer ${userToken}` }
+      });
+      if (st.ok && st.json.job.status === 'completed' && st.json.job.successCount === 4) {
+        comboDone = true;
+        break;
+      }
+    }
+    if (!comboDone) throw new Error('Combined group + synced contact broadcast did not finish cleanly.');
+    console.log('✓ Synced WhatsApp contacts PN/LID merging, isolation & combined broadcast verified.');
+
     console.log('\n=======================================================');
-    console.log('🎉 ALL 12 MULTI-SESSION, INDIVIDUAL & SECURITY TESTS PASSED!');
+    console.log('🎉 ALL 13 MULTI-SESSION, CONTACTS & SECURITY TESTS PASSED!');
     console.log('=======================================================');
     process.exit(0);
 

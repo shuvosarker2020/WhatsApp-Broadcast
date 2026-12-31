@@ -159,7 +159,7 @@
         <button type="button" data-tab="groups"
                 class="nav-tab w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition text-left cursor-pointer">
           <span>👥</span>
-          <span>WhatsApp Groups</span>
+          <span>Groups &amp; Contacts</span>
         </button>
 
         <button type="button" data-tab="history"
@@ -494,7 +494,7 @@
             <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-100 pb-3">
               <div>
                 <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 mr-2">STEP 2</span>
-                <span class="font-extrabold text-slate-900 text-base">Select WhatsApp Groups &amp;/or Enter Phone Numbers</span>
+                <span class="font-extrabold text-slate-900 text-base">Select WhatsApp Groups, Synced Contacts &amp;/or Numbers</span>
               </div>
               <div class="flex flex-wrap items-center gap-2">
                 <div id="selected-groups-count-badge" class="px-3 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
@@ -515,20 +515,42 @@
               </div>
             </div>
 
+            <!-- Groups vs Synced WhatsApp Contacts View Switcher -->
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-1.5 p-1 bg-slate-100 rounded-2xl w-full sm:w-fit">
+                <button id="step2-tab-groups" type="button" data-action="step2-switch-source" data-source="groups"
+                        class="px-3.5 py-2 rounded-xl text-xs font-bold bg-white text-emerald-700 shadow-sm transition cursor-pointer flex items-center gap-1.5">
+                  <span>👥</span>
+                  <span>WhatsApp Groups (<span id="step2-tab-groups-count">0</span>)</span>
+                </button>
+                <button id="step2-tab-contacts" type="button" data-action="step2-switch-source" data-source="contacts"
+                        class="px-3.5 py-2 rounded-xl text-xs font-bold text-slate-600 hover:text-slate-900 transition cursor-pointer flex items-center gap-1.5">
+                  <span>👤</span>
+                  <span>WhatsApp Contacts (<span id="step2-tab-contacts-count">0</span>)</span>
+                </button>
+                <button id="step2-tab-all" type="button" data-action="step2-switch-source" data-source="all"
+                        class="px-3.5 py-2 rounded-xl text-xs font-bold text-slate-600 hover:text-slate-900 transition cursor-pointer flex items-center gap-1.5">
+                  <span>🌐</span>
+                  <span>All (<span id="step2-tab-all-count">0</span>)</span>
+                </button>
+              </div>
+              <span class="text-[11px] text-slate-400">Your WhatsApp groups &amp; contacts sync automatically when linked</span>
+            </div>
+
             <!-- Prominent Search & Filter Bar -->
             <div class="flex flex-col sm:flex-row gap-2">
               <div class="flex-1 flex gap-1.5">
                 <div class="relative flex-1">
                   <span class="absolute left-3.5 top-2.5 text-slate-400 text-sm pointer-events-none">🔍</span>
                   <input id="broadcast-group-search" type="text"
-                         placeholder="Search any group by name, keyword, or comma-separated list..."
+                         placeholder="Search group name, synced contact name, or phone number..."
                          class="w-full pl-9 pr-9 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500">
                   <button id="btn-clear-group-search" type="button" data-action="clear-group-search" title="Clear search"
                           class="hidden absolute right-2.5 top-2 px-1.5 py-0.5 text-xs text-slate-400 hover:text-slate-700 cursor-pointer">✕</button>
                 </div>
-                <button type="button" data-action="search-groups-now"
+                <button id="btn-search-recipients-now" type="button" data-action="search-groups-now"
                         class="px-4 py-2.5 bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-xs font-bold whitespace-nowrap transition cursor-pointer">
-                  Find Group
+                  Find
                 </button>
               </div>
               <div class="flex flex-wrap gap-2">
@@ -680,16 +702,17 @@
 
 
         <!-- ========================================================= -->
-        <!-- PANEL 3: WHATSAPP GROUPS DIRECTORY -->
+        <!-- PANEL 3: WHATSAPP GROUPS & SYNCED CONTACTS DIRECTORY -->
         <!-- ========================================================= -->
         <div id="panel-groups" class="tab-panel hidden space-y-6">
           <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
             <div>
-              <div class="flex items-center gap-2">
-                <h2 class="text-xl font-extrabold text-slate-900 tracking-tight">WhatsApp Groups Directory</h2>
+              <div class="flex flex-wrap items-center gap-2">
+                <h2 class="text-xl font-extrabold text-slate-900 tracking-tight">WhatsApp Groups &amp; Contacts Directory</h2>
                 <span id="groups-total-count" class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-slate-100 text-slate-700">0 Groups</span>
+                <span id="contacts-total-count" class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-50 text-blue-700 border border-blue-100">0 Contacts</span>
               </div>
-              <p class="text-xs text-slate-500">Manage, search, paste, and sync over 1000+ groups simultaneously.</p>
+              <p class="text-xs text-slate-500">Browse all synced WhatsApp groups and saved WhatsApp contacts from your linked device.</p>
             </div>
             <div class="flex flex-wrap items-center gap-2">
               <button type="button" data-action="open-quick-paste-modal" class="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition shadow-sm flex items-center gap-1.5 cursor-pointer">
@@ -708,21 +731,33 @@
           </div>
 
           <div class="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
-            <div class="p-3 border-b border-slate-100 flex flex-col sm:flex-row items-center justify-between gap-3">
-              <input id="groups-dir-search" type="text" placeholder="Search groups by name or JID..."
-                     class="px-3 py-2 rounded-xl border border-slate-200 text-xs w-full sm:max-w-xs focus:outline-none">
-              <select id="groups-dir-category-filter" class="px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white cursor-pointer">
-                <option value="All">All Categories</option>
-              </select>
+            <div class="p-3 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div class="flex items-center gap-1.5 p-1 bg-slate-100 rounded-xl w-full sm:w-fit">
+                <button id="dir-tab-groups" type="button" data-action="dir-switch-source" data-source="groups"
+                        class="px-3 py-1.5 rounded-lg text-xs font-bold bg-white text-emerald-700 shadow-sm transition cursor-pointer">
+                  👥 Groups (<span id="dir-tab-groups-count">0</span>)
+                </button>
+                <button id="dir-tab-contacts" type="button" data-action="dir-switch-source" data-source="contacts"
+                        class="px-3 py-1.5 rounded-lg text-xs font-bold text-slate-600 hover:text-slate-900 transition cursor-pointer">
+                  👤 Synced Contacts (<span id="dir-tab-contacts-count">0</span>)
+                </button>
+              </div>
+              <div class="flex flex-col sm:flex-row items-center gap-2 flex-1 sm:justify-end">
+                <input id="groups-dir-search" type="text" placeholder="Search name, phone number, or JID..."
+                       class="px-3 py-2 rounded-xl border border-slate-200 text-xs w-full sm:max-w-xs focus:outline-none">
+                <select id="groups-dir-category-filter" class="px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white cursor-pointer w-full sm:w-auto">
+                  <option value="All">All Categories</option>
+                </select>
+              </div>
             </div>
             <div class="overflow-x-auto">
               <table class="w-full text-left text-sm">
                 <thead class="bg-slate-50 text-[11px] font-bold text-slate-500 uppercase tracking-wider border-b border-slate-200">
                   <tr>
                     <th class="px-4 py-3">#</th>
-                    <th class="px-4 py-3">Group Name</th>
-                    <th class="px-4 py-3">WhatsApp JID</th>
-                    <th class="px-4 py-3">Category</th>
+                    <th id="dir-col-name" class="px-4 py-3">Group Name</th>
+                    <th id="dir-col-jid" class="px-4 py-3">WhatsApp JID</th>
+                    <th id="dir-col-cat" class="px-4 py-3">Category</th>
                     <th class="px-4 py-3 text-right">Actions</th>
                   </tr>
                 </thead>
@@ -837,7 +872,7 @@
                     <th class="px-4 py-3">User</th>
                     <th class="px-4 py-3">Session Status</th>
                     <th class="px-4 py-3">WhatsApp Number</th>
-                    <th class="px-4 py-3">Groups Synced</th>
+                    <th class="px-4 py-3">Groups &amp; Contacts</th>
                     <th class="px-4 py-3 text-right">Admin Control</th>
                   </tr>
                 </thead>
@@ -925,7 +960,7 @@
           </div>
           <button type="button" data-tab="broadcast" class="w-full text-left py-2 font-medium text-sm text-slate-700 cursor-pointer">🚀 Broadcast</button>
           <button type="button" data-tab="templates" class="w-full text-left py-2 font-medium text-sm text-slate-700 cursor-pointer">📋 Templates</button>
-          <button type="button" data-tab="groups" class="w-full text-left py-2 font-medium text-sm text-slate-700 cursor-pointer">👥 WhatsApp Groups</button>
+          <button type="button" data-tab="groups" class="w-full text-left py-2 font-medium text-sm text-slate-700 cursor-pointer">👥 Groups &amp; Contacts</button>
           <button type="button" data-tab="history" class="admin-only w-full text-left py-2 font-medium text-sm text-slate-700 cursor-pointer">📊 History</button>
           <div class="admin-only pt-3 border-t border-slate-100">
             <div class="text-[10px] font-bold text-purple-600 uppercase mb-2">Admin Tools</div>

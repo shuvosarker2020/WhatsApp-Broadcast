@@ -77,6 +77,22 @@ function initializeDatabase() {
       UNIQUE(user_id, group_jid)
     );
 
+    -- Synced WhatsApp Individual Contacts (Scoped per user so each user only sees their own synced WhatsApp contacts)
+    CREATE TABLE IF NOT EXISTS whatsapp_contacts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL DEFAULT 1,
+      contact_name TEXT NOT NULL,
+      phone_number TEXT DEFAULT '',
+      contact_jid TEXT NOT NULL,
+      lid TEXT,
+      source TEXT DEFAULT 'WhatsApp Live',
+      is_active INTEGER DEFAULT 1,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+      UNIQUE(user_id, contact_jid)
+    );
+
     -- Broadcast Jobs
     CREATE TABLE IF NOT EXISTS broadcast_jobs (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -163,6 +179,9 @@ function initializeDatabase() {
     CREATE INDEX IF NOT EXISTS idx_group_contacts_category ON group_contacts(category);
     CREATE INDEX IF NOT EXISTS idx_group_contacts_user_name ON group_contacts(user_id, group_name);
     CREATE INDEX IF NOT EXISTS idx_group_contacts_user_cat ON group_contacts(user_id, category);
+    CREATE INDEX IF NOT EXISTS idx_wa_contacts_user_name ON whatsapp_contacts(user_id, contact_name);
+    CREATE INDEX IF NOT EXISTS idx_wa_contacts_user_phone ON whatsapp_contacts(user_id, phone_number);
+    CREATE INDEX IF NOT EXISTS idx_wa_contacts_user_lid ON whatsapp_contacts(user_id, lid);
   `);
 
   const jobCols = db.prepare('PRAGMA table_info(broadcast_jobs)').all();

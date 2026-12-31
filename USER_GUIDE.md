@@ -1,6 +1,6 @@
 # WhatsBroadcast Enterprise — Step-by-Step User & Admin Guide
 
-Complete operating manual for **WhatsBroadcast Enterprise** (`v1.0.8`) on desktop and mobile browsers.
+Complete operating manual for **WhatsBroadcast Enterprise** (`v1.0.9`) on desktop and mobile browsers.
 
 ---
 
@@ -11,7 +11,7 @@ Complete operating manual for **WhatsBroadcast Enterprise** (`v1.0.8`) on deskto
 | **Sign In & Own Password** | Yes (Desktop & Mobile) | Yes (Desktop & Mobile) |
 | **Templates & `.txt` / Images / Docs** | **Read-Only** — sees and sends **only templates mapped to their own account** | Creates/edits `.txt`, text, image, document, video & audio templates and assigns **Map to Users** |
 | **WhatsApp Account (QR Scan)** | Links & uses **own** WhatsApp number privately | Links own WhatsApp + views **Live WhatsApp Sessions (All Users)** & force-disconnects sessions |
-| **Groups & Individual Numbers** | Manages & sends to **own** WhatsApp groups and/or **typed/pasted WhatsApp phone numbers** | Manages & sends to own WhatsApp groups and/or **typed/pasted WhatsApp phone numbers** |
+| **Groups & WhatsApp Contacts** | Syncs, views & sends to **own** WhatsApp groups, **synced WhatsApp contacts**, and/or **typed phone numbers** | Syncs, views & sends to own groups, **synced WhatsApp contacts**, and/or **typed phone numbers** |
 | **Live Broadcast Progress** | Sees **only own** running broadcast | Sees **only own** running broadcast |
 | **History & Reports / CSV Export** | Hidden (Admin Only) | Full access across all users & itemized CSV export |
 | **Database Backup & User Admin** | Hidden (Admin Only) | Manual & daily backups, user accounts, security audit trail |
@@ -28,7 +28,7 @@ Use this workflow to connect your WhatsApp number, pick an Administrator-approve
 3. Click **Sign In to Portal**.
    > Default sample operator login on fresh installs: `dispatcher` / `User@123456` (ask your Administrator to change initial passwords after first login).
 4. **Navigation**:
-   - **Desktop**: Use the left sidebar (**Broadcast Dispatcher**, **Templates Library**, **WhatsApp Groups**, **Device Manager**).
+   - **Desktop**: Use the left sidebar (**Broadcast Dispatcher**, **Templates Library**, **Groups & Contacts**, **Device Manager**).
    - **Mobile**: Use the bottom dock (**Dispatch**, **Templates**, **Groups**, **WhatsApp**) or tap the `☰` menu at the top-left.
 
 ---
@@ -43,7 +43,7 @@ Each user sends messages from their **own** WhatsApp number. Your groups and ses
    - Go to **Linked Devices** -> **Link a Device**
    - Point your camera at the QR code on screen
 4. Wait until the popup displays **Connected & Active** (`Your WhatsApp device is linked and ready to broadcast`) and the top-right header turns green (`My WhatsApp: Ready`).
-5. Your WhatsApp groups automatically sync in the background. Close the QR popup (`✕`).
+5. Your WhatsApp groups and saved WhatsApp contacts automatically sync in the background. Close the QR popup (`✕`).
 
 ---
 
@@ -58,15 +58,16 @@ For message integrity and security, Normal Users **cannot edit or rewrite** offi
 
 ---
 
-### Step 4: Select WhatsApp Groups &/or Enter Individual Phone Numbers
-Under **Step 2: Select WhatsApp Groups &/or Enter Phone Numbers**, you can target **Groups**, **Direct Individual Phone Numbers**, or **Both** at once:
+### Step 4: Select WhatsApp Groups, Synced Contacts &/or Enter Phone Numbers
+Under **Step 2: Select WhatsApp Groups, Synced Contacts &/or Numbers**, you can target **Groups**, **Synced WhatsApp Contacts**, **Direct Individual Phone Numbers**, or **All Combined** in a single broadcast:
 
-#### Option A — Select WhatsApp Groups
-Choose any combination of the methods below:
-- **Sync Live Groups (`🔄 Sync Live`)**: Pulls all active WhatsApp groups from your linked phone into your directory.
-- **Search by Name or List (`🔍 Find Group`)**: Type any keyword or comma-separated list (`VIP, Team Alpha, Dhaka`), filter by Category, click **Find Group**, then click **`✓ Select Matching`** (or **`Unselect Matching`**).
-- **Bulk Selection Tools**: **`☑️ Selected Only`**, **`Select All`**, **`Clear All`**.
+#### Option A — Select Synced WhatsApp Groups & Saved Contacts
+Use the switcher pills at the top of Step 2 (**`👥 WhatsApp Groups`** | **`👤 WhatsApp Contacts`** | **`🌐 All`**) alongside any method below:
+- **Sync Live (`🔄 Sync Live`)**: Pulls both your active WhatsApp groups and your saved WhatsApp contacts (names & phone numbers) from your linked phone.
+- **Search by Name, Phone, or List (`🔍 Find`)**: Filter by group name, contact name, or phone number (or comma-separated keywords), then click **`✓ Select Matching`** (or **`Unselect Matching`**).
+- **Bulk Selection Tools**: **`☑️ Selected Only`**, **`Select All`**, **`Clear All`**. Your checked Groups and checked WhatsApp Contacts stay selected even when switching tabs.
 - **Paste Group Names (`📋 Paste Group Text`)**, **Load `.txt` / `.csv` (`📥 Load .txt Groups`)**, or **Add Single Group (`➕ Add Group`)**.
+- You can also browse all synced groups & contacts under **Groups & Contacts** in the sidebar.
 
 #### Option B — Send Directly to Individual or Multiple WhatsApp Numbers (No Contact Saving Required)
 Scroll to **📱 Or Send Directly to Individual / Multiple WhatsApp Numbers (Optional)** inside Step 2:
