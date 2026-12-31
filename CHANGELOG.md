@@ -2,6 +2,12 @@
 
 All notable changes to **WhatsBroadcast Enterprise** are tracked here and tagged in GitHub (`vX.Y.Z`).
 
+## [1.0.14] - 2026-12-31
+### Added
+- **System Admin Change Password UI & RBAC (`PUT /api/auth/change-password`)**:
+  - Restricted `PUT /api/auth/change-password` with `requireAdmin` so only System Administrators can change passwords (`HTTP 403` for non-admin users).
+  - Added the **`🔑 Change Admin Password`** button, **`🔑 Change Password`** action on the `Current Admin` row in **System Accounts**, and `#change-password-modal` (**Current Password**, **New Password**, **Confirm New Password**) in [public/index.html](public/index.html) and [public/js/app.js](public/js/app.js).
+
 ## [1.0.13] - 2026-12-31
 ### Added
 - Added dashboard and login footer (`Developed by Subrata, NGNC`) with mobile bottom-dock clearance (`pb-24 md:pb-6`) in [public/index.html](public/index.html).

@@ -847,15 +847,21 @@
         <!-- PANEL 6: SECURITY & AUDIT (Admin Only) -->
         <!-- ========================================================= -->
         <div id="panel-users" class="tab-panel hidden space-y-6">
-          <div class="flex items-center justify-between">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h2 class="text-xl font-extrabold text-slate-900 tracking-tight">Security & User Management</h2>
               <p class="text-xs text-slate-500">RBAC permissions, audit trail, and user provisioning.</p>
             </div>
-            <button type="button" data-action="open-create-user-modal"
-                    class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition shadow-sm flex items-center gap-1.5 cursor-pointer">
-              <span>➕</span> Add User
-            </button>
+            <div class="flex flex-wrap items-center gap-2">
+              <button type="button" data-action="open-change-password-modal"
+                      class="px-4 py-2 bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-xs font-bold transition shadow-sm flex items-center gap-1.5 cursor-pointer">
+                <span>🔑</span> Change Admin Password
+              </button>
+              <button type="button" data-action="open-create-user-modal"
+                      class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition shadow-sm flex items-center gap-1.5 cursor-pointer">
+                <span>➕</span> Add User
+              </button>
+            </div>
           </div>
 
           <div class="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
@@ -1503,6 +1509,47 @@
           </button>
           <button type="submit" class="px-5 py-2.5 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-bold transition cursor-pointer">
             Save Changes
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ============================================================= -->
+  <!-- MODAL: CHANGE SYSTEM ADMIN PASSWORD (Admin Only) -->
+  <!-- ============================================================= -->
+  <div id="change-password-modal" class="hidden fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-md bg-white rounded-3xl p-6 shadow-2xl border border-slate-200">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
+        <h3 class="font-extrabold text-slate-900 text-base">🔑 Change System Admin Password</h3>
+        <button type="button" data-action="close-change-password-modal" class="text-slate-400 hover:text-slate-700 text-lg cursor-pointer">✕</button>
+      </div>
+
+      <form id="change-password-form" class="space-y-4">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">Current Password</label>
+          <input id="admin-current-password" type="password" required autocomplete="current-password" placeholder="Enter current admin password"
+                 class="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none">
+        </div>
+
+        <div>
+          <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">New Password</label>
+          <input id="admin-new-password" type="password" required minlength="8" autocomplete="new-password" placeholder="Minimum 8 characters"
+                 class="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none">
+        </div>
+
+        <div>
+          <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">Confirm New Password</label>
+          <input id="admin-confirm-password" type="password" required minlength="8" autocomplete="new-password" placeholder="Re-enter new password"
+                 class="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none">
+        </div>
+
+        <div class="pt-3 border-t border-slate-100 flex justify-end gap-2">
+          <button type="button" data-action="close-change-password-modal" class="px-4 py-2 rounded-xl text-slate-600 text-xs font-bold hover:bg-slate-100 cursor-pointer">
+            Cancel
+          </button>
+          <button type="submit" class="px-5 py-2.5 bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-xs font-bold transition cursor-pointer">
+            Update Password
           </button>
         </div>
       </form>

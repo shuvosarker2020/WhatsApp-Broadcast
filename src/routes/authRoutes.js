@@ -97,8 +97,8 @@ router.get('/me', requireAuth, (req, res) => {
   });
 });
 
-// Change own password
-router.put('/change-password', requireAuth, (req, res) => {
+// Admin: Change own password (System Admin only)
+router.put('/change-password', requireAdmin, (req, res) => {
   const { currentPassword, newPassword } = req.body;
 
   if (!currentPassword || !newPassword) {

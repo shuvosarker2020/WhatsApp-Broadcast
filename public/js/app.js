@@ -237,6 +237,8 @@ const App = {
           if (!isNaN(id)) this.openEditUserModal(id);
         }
         else if (action === 'close-edit-user-modal') { e.preventDefault(); this.closeEditUserModal(); }
+        else if (action === 'open-change-password-modal') { e.preventDefault(); this.openChangePasswordModal(); }
+        else if (action === 'close-change-password-modal') { e.preventDefault(); this.closeChangePasswordModal(); }
         else if (action === 'close-job-details-modal') { e.preventDefault(); this.closeJobDetailsModal(); }
         else if (action === 'refresh-history') { e.preventDefault(); this.loadHistoryView(); }
         else if (action === 'toggle-mobile-drawer') {
@@ -515,6 +517,7 @@ const App = {
     bindSubmit('import-groups-form', this.submitImportGroups);
     bindSubmit('create-user-form', this.submitCreateUser);
     bindSubmit('edit-user-form', this.submitEditUser);
+    bindSubmit('change-password-form', this.submitChangeAdminPassword);
   },
 
   showToast(message, type = 'info') {
@@ -3209,7 +3212,11 @@ const App = {
         <td class="px-4 py-3 text-right whitespace-nowrap">
           ${
             u.id === this.state.user.id
-              ? `<span class="text-xs text-slate-400 italic">Current User</span>`
+              ? `<button type="button" data-action="open-change-password-modal"
+                         class="text-slate-700 hover:text-slate-900 hover:bg-slate-100 text-xs font-semibold px-2.5 py-1 rounded transition mr-1 cursor-pointer">
+                   🔑 Change Password
+                 </button>
+                 <span class="text-xs text-slate-400 italic">Current Admin</span>`
               : `
             <button type="button" data-action="open-edit-user-modal" data-id="${u.id}"
                     class="text-purple-600 hover:text-purple-800 hover:bg-purple-50 text-xs font-semibold px-2.5 py-1 rounded transition mr-1 cursor-pointer">
@@ -3256,6 +3263,53 @@ const App = {
   closeCreateUserModal() {
     const modal = document.getElementById('create-user-modal');
     if (modal) modal.classList.add('hidden');
+  },
+
+  openChangePasswordModal() {
+    if (this.state.user?.role !== 'admin') return;
+    const form = document.getElementById('change-password-form');
+    if (form) form.reset();
+    const modal = document.getElementById('change-password-modal');
+    if (modal) modal.classList.remove('hidden');
+    const curEl = document.getElementById('admin-current-password');
+    if (curEl) curEl.focus();
+  },
+
+  closeChangePasswordModal() {
+    const modal = document.getElementById('change-password-modal');
+    if (modal) modal.classList.add('hidden');
+    const form = document.getElementById('change-password-form');
+    if (form) form.reset();
+  },
+
+  async submitChangeAdminPassword(event) {
+    event.preventDefault();
+    if (this.state.user?.role !== 'admin') return;
+
+    const currentPassword = document.getElementById('admin-current-password')?.value || '';
+    const newPassword = document.getElementById('admin-new-password')?.value || '';
+    const confirmPassword = document.getElementById('admin-confirm-password')?.value || '';
+
+    if (!currentPassword || !newPassword) {
+      this.showToast('Please enter your current and new passwords.', 'warning');
+      return;
+    }
+    if (newPassword.length < 8) {
+      this.showToast('New password must be at least 8 characters long.', 'warning');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      this.showToast('New password and confirmation do not match.', 'error');
+      return;
+    }
+
+    try {
+      const res = await API.changePassword(currentPassword, newPassword);
+      this.showToast(res.message, 'success');
+      this.closeChangePasswordModal();
+    } catch (err) {
+      this.showToast(err.message, 'error');
+    }
   },
 
   openEditUserModal(userId) {

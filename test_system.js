@@ -659,8 +659,57 @@ async function runTests() {
     }
     console.log('✓ Admin-only user edit (name change, password reset) & RBAC verified.');
 
+    // 16. Test System Admin Change Own Password (Admin-only, currentPassword check & new password login)
+    console.log('Testing Admin-only change-password endpoint & RBAC...');
+    const userChangePassBlocked = await request('/api/auth/change-password', {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${userToken}` },
+      body: JSON.stringify({ currentPassword: 'User@123456', newPassword: 'UserNewPass@123' })
+    });
+    if (userChangePassBlocked.status !== 403) {
+      throw new Error(`Expected 403 for non-admin /change-password, got ${userChangePassBlocked.status}`);
+    }
+
+    const wrongCurrPass = await request('/api/auth/change-password', {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ currentPassword: 'WrongPassword1', newPassword: 'NewAdminPass@2027' })
+    });
+    if (wrongCurrPass.status !== 400) {
+      throw new Error(`Expected 400 on wrong currentPassword, got ${wrongCurrPass.status}`);
+    }
+
+    const changeAdminPassRes = await request('/api/auth/change-password', {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ currentPassword: 'Admin@123456', newPassword: 'NewAdminPass@2027' })
+    });
+    if (!changeAdminPassRes.ok) {
+      throw new Error(`Admin change-password failed: ${JSON.stringify(changeAdminPassRes.json)}`);
+    }
+
+    const oldAdminLoginFail = await request('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username: 'admin', password: 'Admin@123456' })
+    });
+    const newAdminLoginOk = await request('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username: 'admin', password: 'NewAdminPass@2027' })
+    });
+    if (oldAdminLoginFail.status !== 401 || !newAdminLoginOk.ok) {
+      throw new Error(`Admin password verification failed: old=${oldAdminLoginFail.status}, new=${newAdminLoginOk.status}`);
+    }
+
+    // Restore admin password back inside isolated test
+    await request('/api/auth/change-password', {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${newAdminLoginOk.json.token}` },
+      body: JSON.stringify({ currentPassword: 'NewAdminPass@2027', newPassword: 'Admin@123456' })
+    });
+    console.log('✓ Admin-only change-password & RBAC verified.');
+
     console.log('\n=======================================================');
-    console.log('🎉 ALL 15 MULTI-SESSION, CONTACTS, USER-EDIT & SECURITY TESTS PASSED!');
+    console.log('🎉 ALL 16 MULTI-SESSION, CONTACTS, USER-EDIT & SECURITY TESTS PASSED!');
     console.log('=======================================================');
     process.exit(0);
 
