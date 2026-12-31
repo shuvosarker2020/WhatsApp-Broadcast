@@ -169,6 +169,112 @@ router.post('/users', requireAdmin, (req, res) => {
   });
 });
 
+// Admin: Edit user details (displayName, username, role) and/or reset password
+router.put('/users/:id', requireAdmin, (req, res) => {
+  const targetId = parseInt(req.params.id, 10);
+  if (!Number.isInteger(targetId) || targetId <= 0) {
+    return res.status(400).json({ success: false, message: 'Invalid user ID.' });
+  }
+
+  const existingUser = db.prepare('SELECT id, username, role, display_name, is_active FROM users WHERE id = ?').get(targetId);
+  if (!existingUser) {
+    return res.status(404).json({ success: false, message: 'User not found.' });
+  }
+
+  const { displayName, username, role, password, newPassword } = req.body;
+  const resetPassword = newPassword !== undefined ? newPassword : password;
+
+  let nextDisplayName = existingUser.display_name;
+  let nextUsername = existingUser.username;
+  let nextRole = existingUser.role;
+  const changedFields = [];
+
+  if (displayName !== undefined) {
+    const cleanDisplay = cleanText(String(displayName));
+    if (!cleanDisplay) {
+      return res.status(400).json({ success: false, message: 'Display name cannot be empty.' });
+    }
+    if (cleanDisplay !== existingUser.display_name) {
+      nextDisplayName = cleanDisplay;
+      changedFields.push('displayName');
+    }
+  }
+
+  if (username !== undefined) {
+    const cleanUser = cleanText(String(username));
+    if (!cleanUser) {
+      return res.status(400).json({ success: false, message: 'Username cannot be empty.' });
+    }
+    const duplicate = db.prepare('SELECT id FROM users WHERE username = ? COLLATE NOCASE AND id != ?').get(cleanUser, targetId);
+    if (duplicate) {
+      return res.status(400).json({ success: false, message: 'Another user already uses that username.' });
+    }
+    if (cleanUser !== existingUser.username) {
+      nextUsername = cleanUser;
+      changedFields.push('username');
+    }
+  }
+
+  if (role !== undefined) {
+    if (!['admin', 'user'].includes(role)) {
+      return res.status(400).json({ success: false, message: 'Role must be either "admin" or "user".' });
+    }
+    if (targetId === req.user.id && role !== 'admin') {
+      return res.status(400).json({ success: false, message: 'You cannot remove administrator privileges from your own account.' });
+    }
+    if (role !== existingUser.role) {
+      nextRole = role;
+      changedFields.push(`role:${role}`);
+    }
+  }
+
+  let newPasswordHash = null;
+  if (resetPassword !== undefined && resetPassword !== null && String(resetPassword).length > 0) {
+    if (!isPasswordStrong(String(resetPassword))) {
+      return res.status(400).json({ success: false, message: 'New password must be at least 8 characters long.' });
+    }
+    newPasswordHash = bcrypt.hashSync(String(resetPassword), 12);
+    changedFields.push('passwordReset');
+  }
+
+  if (changedFields.length === 0) {
+    return res.json({
+      success: true,
+      message: 'No changes made.',
+      user: existingUser
+    });
+  }
+
+  if (newPasswordHash) {
+    db.prepare(`
+      UPDATE users
+      SET display_name = ?, username = ?, role = ?, password_hash = ?, updated_at = CURRENT_TIMESTAMP
+      WHERE id = ?
+    `).run(nextDisplayName, nextUsername, nextRole, newPasswordHash, targetId);
+  } else {
+    db.prepare(`
+      UPDATE users
+      SET display_name = ?, username = ?, role = ?, updated_at = CURRENT_TIMESTAMP
+      WHERE id = ?
+    `).run(nextDisplayName, nextUsername, nextRole, targetId);
+  }
+
+  logAuditEvent(
+    req.user.id,
+    req.user.username,
+    'USER_UPDATED',
+    `Updated user #${targetId} (${nextUsername}) [${changedFields.join(', ')}]`,
+    req.ip
+  );
+
+  const updated = db.prepare('SELECT id, username, role, display_name, is_active FROM users WHERE id = ?').get(targetId);
+  res.json({
+    success: true,
+    message: newPasswordHash ? 'User updated and password reset successfully.' : 'User details updated successfully.',
+    user: updated
+  });
+});
+
 // Admin: Toggle user active status
 router.put('/users/:id/status', requireAdmin, (req, res) => {
   const targetId = parseInt(req.params.id, 10);

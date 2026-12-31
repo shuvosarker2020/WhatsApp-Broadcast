@@ -587,8 +587,80 @@ async function runTests() {
     }
     console.log('✓ Auth rate-limiter isolation & case-insensitive login verified.');
 
+    // 15. Test Admin-Only User Edit (Display Name Change + Password Reset + Non-Admin RBAC Block)
+    console.log('Testing Admin-only user edit (name change, password reset) & RBAC...');
+
+    // Normal user CANNOT edit any user (must return HTTP 403)
+    const nonAdminEditSelf = await request(`/api/auth/users/${normalUserId}`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${userToken}` },
+      body: JSON.stringify({ displayName: 'Hacked Name', newPassword: 'HackedPassword123' })
+    });
+    const nonAdminEditOther = await request(`/api/auth/users/${user3Id}`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${userToken}` },
+      body: JSON.stringify({ displayName: 'Hacked User 3' })
+    });
+    if (nonAdminEditSelf.status !== 403 || nonAdminEditOther.status !== 403) {
+      throw new Error(`Expected 403 for non-admin user edit, got self=${nonAdminEditSelf.status}, other=${nonAdminEditOther.status}`);
+    }
+
+    // Admin changes user3 displayName only (blank password preserves existing password)
+    const renameUserRes = await request(`/api/auth/users/${user3Id}`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ displayName: 'Updated Operator Three', username: 'user3' })
+    });
+    if (!renameUserRes.ok || renameUserRes.json.user.display_name !== 'Updated Operator Three') {
+      throw new Error(`Admin display name update failed: ${JSON.stringify(renameUserRes.json)}`);
+    }
+
+    const loginOldPassAfterRename = await request('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username: 'user3', password: 'User3@123456' })
+    });
+    if (!loginOldPassAfterRename.ok || loginOldPassAfterRename.json.user.displayName !== 'Updated Operator Three') {
+      throw new Error(`Expected old password to work after name-only change: ${JSON.stringify(loginOldPassAfterRename.json)}`);
+    }
+
+    // Admin rejects weak password (< 8 chars), then resets password & updates username
+    const weakPassRes = await request(`/api/auth/users/${user3Id}`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ displayName: 'Updated Operator Three', newPassword: '123' })
+    });
+    if (weakPassRes.status !== 400) {
+      throw new Error(`Expected 400 for short reset password, got ${weakPassRes.status}`);
+    }
+
+    const resetPassRes = await request(`/api/auth/users/${user3Id}`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({
+        displayName: 'Renamed Operator 3',
+        username: 'user3_renamed',
+        newPassword: 'NewUser3@2027'
+      })
+    });
+    if (!resetPassRes.ok || resetPassRes.json.user.username !== 'user3_renamed') {
+      throw new Error(`Admin password reset failed: ${JSON.stringify(resetPassRes.json)}`);
+    }
+
+    const oldPassDenied = await request('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username: 'user3_renamed', password: 'User3@123456' })
+    });
+    const newPassLogin = await request('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username: 'user3_renamed', password: 'NewUser3@2027' })
+    });
+    if (oldPassDenied.status !== 401 || !newPassLogin.ok || newPassLogin.json.user.displayName !== 'Renamed Operator 3') {
+      throw new Error(`Password reset verification failed: old=${oldPassDenied.status}, new=${newPassLogin.status}`);
+    }
+    console.log('✓ Admin-only user edit (name change, password reset) & RBAC verified.');
+
     console.log('\n=======================================================');
-    console.log('🎉 ALL 14 MULTI-SESSION, CONTACTS, RATE-LIMIT & SECURITY TESTS PASSED!');
+    console.log('🎉 ALL 15 MULTI-SESSION, CONTACTS, USER-EDIT & SECURITY TESTS PASSED!');
     console.log('=======================================================');
     process.exit(0);
 

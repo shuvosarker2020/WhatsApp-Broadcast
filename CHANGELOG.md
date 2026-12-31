@@ -2,6 +2,12 @@
 
 All notable changes to **WhatsBroadcast Enterprise** are tracked here and tagged in GitHub (`vX.Y.Z`).
 
+## [1.0.11] - 2026-12-31
+### Added
+- **Admin-Only Edit User & Password Reset (`PUT /api/auth/users/:id`)**:
+  - Added `PUT /api/auth/users/:id` protected with `requireAdmin` so only Administrators can change a user's display name, username, or role and/or reset their password (`newPassword` optional; hashed with `bcrypt` and logged in `audit_logs` as `USER_UPDATED`).
+  - Added an **Edit** button on every row in **Security & Audit -> System Accounts** and the **Edit User & Reset Password** modal (`#edit-user-modal`) in [public/index.html](public/index.html) and [public/js/app.js](public/js/app.js).
+
 ## [1.0.10] - 2026-12-31
 ### Fixed
 - **Fixed `"Too many requests. Please slow down."` Login Block Under Multi-User / Office NAT Traffic**:

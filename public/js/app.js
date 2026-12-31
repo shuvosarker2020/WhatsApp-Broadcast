@@ -232,6 +232,12 @@ const App = {
         else if (action === 'create-backup') { e.preventDefault(); this.triggerCreateBackup(); }
         else if (action === 'open-create-user-modal') { e.preventDefault(); this.openCreateUserModal(); }
         else if (action === 'close-create-user-modal') { e.preventDefault(); this.closeCreateUserModal(); }
+        else if (action === 'open-edit-user-modal') {
+          e.preventDefault();
+          const id = parseInt(actionEl.getAttribute('data-id'), 10);
+          if (!isNaN(id)) this.openEditUserModal(id);
+        }
+        else if (action === 'close-edit-user-modal') { e.preventDefault(); this.closeEditUserModal(); }
         else if (action === 'close-job-details-modal') { e.preventDefault(); this.closeJobDetailsModal(); }
         else if (action === 'refresh-history') { e.preventDefault(); this.loadHistoryView(); }
         else if (action === 'toggle-mobile-drawer') {
@@ -515,6 +521,7 @@ const App = {
     bindSubmit('edit-template-form', this.submitEditTemplate);
     bindSubmit('import-groups-form', this.submitImportGroups);
     bindSubmit('create-user-form', this.submitCreateUser);
+    bindSubmit('edit-user-form', this.submitEditUser);
   },
 
   showToast(message, type = 'info') {
@@ -3246,7 +3253,11 @@ const App = {
             ${u.is_active ? 'Active' : 'Disabled'}
           </span>
         </td>
-        <td class="px-4 py-3 text-right">
+        <td class="px-4 py-3 text-right whitespace-nowrap">
+          <button type="button" data-action="open-edit-user-modal" data-id="${u.id}"
+                  class="text-purple-600 hover:text-purple-800 hover:bg-purple-50 text-xs font-semibold px-2 py-1 rounded transition mr-1 cursor-pointer">
+            Edit
+          </button>
           ${
             u.id === this.state.user.id
               ? `<span class="text-xs text-slate-400 italic">Current User</span>`
@@ -3292,6 +3303,84 @@ const App = {
   closeCreateUserModal() {
     const modal = document.getElementById('create-user-modal');
     if (modal) modal.classList.add('hidden');
+  },
+
+  openEditUserModal(userId) {
+    if (this.state.user?.role !== 'admin') return;
+    const u = (this.state.usersList || []).find(item => item.id === userId);
+    if (!u) {
+      this.showToast('User account not found.', 'error');
+      return;
+    }
+
+    const idEl = document.getElementById('edit-user-id');
+    const nameEl = document.getElementById('edit-user-display-name');
+    const usernameEl = document.getElementById('edit-user-username');
+    const roleEl = document.getElementById('edit-user-role');
+    const passEl = document.getElementById('edit-user-password');
+
+    if (idEl) idEl.value = String(u.id);
+    if (nameEl) nameEl.value = u.display_name || '';
+    if (usernameEl) usernameEl.value = u.username || '';
+    if (roleEl) {
+      roleEl.value = u.role || 'user';
+      roleEl.disabled = (u.id === this.state.user?.id);
+    }
+    if (passEl) passEl.value = '';
+
+    const modal = document.getElementById('edit-user-modal');
+    if (modal) modal.classList.remove('hidden');
+    if (nameEl) nameEl.focus();
+  },
+
+  closeEditUserModal() {
+    const modal = document.getElementById('edit-user-modal');
+    if (modal) modal.classList.add('hidden');
+    const passEl = document.getElementById('edit-user-password');
+    if (passEl) passEl.value = '';
+  },
+
+  async submitEditUser(event) {
+    event.preventDefault();
+    if (this.state.user?.role !== 'admin') return;
+
+    const userId = parseInt(document.getElementById('edit-user-id')?.value || '', 10);
+    const displayName = document.getElementById('edit-user-display-name')?.value.trim();
+    const username = document.getElementById('edit-user-username')?.value.trim();
+    const roleEl = document.getElementById('edit-user-role');
+    const role = roleEl && !roleEl.disabled ? roleEl.value : undefined;
+    const newPassword = document.getElementById('edit-user-password')?.value || '';
+
+    if (!userId || !displayName || !username) {
+      this.showToast('Display Name and Username are required.', 'warning');
+      return;
+    }
+    if (newPassword && newPassword.length < 8) {
+      this.showToast('Reset password must be at least 8 characters long.', 'warning');
+      return;
+    }
+
+    const payload = { displayName, username };
+    if (role) payload.role = role;
+    if (newPassword) payload.newPassword = newPassword;
+
+    try {
+      const res = await API.updateUser(userId, payload);
+      this.showToast(res.message, 'success');
+      this.closeEditUserModal();
+
+      if (userId === this.state.user?.id && res.user) {
+        this.state.user.displayName = res.user.display_name;
+        this.state.user.username = res.user.username;
+        API.setUser(this.state.user);
+        const headerName = document.getElementById('header-user-name');
+        if (headerName) headerName.textContent = res.user.display_name;
+      }
+
+      this.loadUsersView();
+    } catch (err) {
+      this.showToast(err.message, 'error');
+    }
   },
 
   async submitCreateUser(event) {

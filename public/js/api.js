@@ -121,6 +121,13 @@ const API = {
     });
   },
 
+  async updateUser(userId, userData) {
+    return await this.request(`/api/auth/users/${userId}`, {
+      method: 'PUT',
+      body: JSON.stringify(userData)
+    });
+  },
+
   // Templates Endpoints
   async getTemplates() {
     return await this.request('/api/templates');
