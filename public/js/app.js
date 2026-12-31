@@ -38,6 +38,7 @@ const App = {
       contactsCount: 0
     },
     waPollTimer: null,
+    groupRefreshTimer: null,
     isConnectingWa: false,
     confirmCallback: null,
     backups: [],
@@ -95,7 +96,7 @@ const App = {
           (e.detail.groupsCount !== undefined && e.detail.groupsCount !== prevGroupsCount) ||
           (e.detail.contactsCount !== undefined && e.detail.contactsCount !== prevContactsCount))
       ) {
-        this.refreshGroupsData();
+        this.scheduleRefreshGroupsData();
       }
     });
 
@@ -898,10 +899,10 @@ const App = {
         }
         if ((prevStatus !== 'connected' && res.status === 'connected') ||
             res.groupsCount !== prevGroupsCount || res.contactsCount !== prevContactsCount) {
-          this.refreshGroupsData();
+          this.scheduleRefreshGroupsData();
         }
       } catch (_) {}
-    }, 1500);
+    }, 2500);
   },
 
   stopWaStatusPolling() {
@@ -1030,6 +1031,18 @@ const App = {
   // -------------------------------------------------------------
   // BROADCAST DISPATCHER
   // -------------------------------------------------------------
+  scheduleRefreshGroupsData(delayMs = 500) {
+    if (this.state.groupRefreshTimer) {
+      clearTimeout(this.state.groupRefreshTimer);
+    }
+    this.state.groupRefreshTimer = setTimeout(() => {
+      this.state.groupRefreshTimer = null;
+      if (this.state.user) {
+        this.refreshGroupsData();
+      }
+    }, delayMs);
+  },
+
   async refreshGroupsData() {
     try {
       const [groupsRes, contactsRes] = await Promise.all([

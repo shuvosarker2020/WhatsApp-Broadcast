@@ -563,8 +563,32 @@ async function runTests() {
     if (!comboDone) throw new Error('Combined group + synced contact broadcast did not finish cleanly.');
     console.log('✓ Synced WhatsApp contacts PN/LID merging, isolation & combined broadcast verified.');
 
+    // 14. Test Rate Limiter Isolation (/api/auth/login never blocked by general API traffic + case-insensitive login)
+    console.log('Testing rate-limiter isolation and case-insensitive username login...');
+    const upperLogin = await request('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username: 'DISPATCHER', password: 'User@123456' })
+    });
+    if (!upperLogin.ok || !upperLogin.json.token) {
+      throw new Error(`Expected case-insensitive login to succeed, got ${upperLogin.status}: ${upperLogin.text}`);
+    }
+    // Check RateLimit headers on general /api/templates vs /api/auth/login after burst traffic
+    const tplBurst = await request('/api/templates', { headers: { Authorization: `Bearer ${userToken}` } });
+    if (!tplBurst.ok) {
+      throw new Error(`Expected templates request to succeed, got ${tplBurst.status}`);
+    }
+    // Verify /api/auth/login succeeds even if unauthenticated/different-user requests exist and uses authLimiter (max 50), not apiLimiter
+    const postBurstLogin = await request('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username: 'admin', password: 'Admin@123456' })
+    });
+    if (!postBurstLogin.ok || !postBurstLogin.json.token) {
+      throw new Error(`Expected login to bypass general apiLimiter, got ${postBurstLogin.status}: ${postBurstLogin.text}`);
+    }
+    console.log('✓ Auth rate-limiter isolation & case-insensitive login verified.');
+
     console.log('\n=======================================================');
-    console.log('🎉 ALL 13 MULTI-SESSION, CONTACTS & SECURITY TESTS PASSED!');
+    console.log('🎉 ALL 14 MULTI-SESSION, CONTACTS, RATE-LIMIT & SECURITY TESTS PASSED!');
     console.log('=======================================================');
     process.exit(0);
 

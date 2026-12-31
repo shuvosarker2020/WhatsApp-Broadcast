@@ -29,17 +29,31 @@ function parseCookies(cookieHeader) {
   return cookies;
 }
 
-function requireAuth(req, res, next) {
-  let token = null;
-
-  // Check Authorization header: Bearer <token>
-  const authHeader = req.headers.authorization;
+function extractRequestToken(req) {
+  const authHeader = req.headers?.authorization;
   if (authHeader && authHeader.startsWith('Bearer ')) {
-    token = authHeader.substring(7);
-  } else if (req.cookies && req.cookies.auth_token) {
-    // Check HTTP-only cookie
-    token = req.cookies.auth_token;
+    return authHeader.substring(7);
   }
+  if (req.cookies && req.cookies.auth_token) {
+    return req.cookies.auth_token;
+  }
+  return null;
+}
+
+function tryGetRequestUser(req) {
+  try {
+    const token = extractRequestToken(req);
+    if (!token) return null;
+    const decoded = jwt.verify(token, config.jwtSecret);
+    if (!decoded || !decoded.id) return null;
+    return decoded;
+  } catch (_) {
+    return null;
+  }
+}
+
+function requireAuth(req, res, next) {
+  const token = extractRequestToken(req);
 
   if (!token) {
     return res.status(401).json({ success: false, message: 'Authentication required. Please log in.' });
@@ -74,5 +88,6 @@ module.exports = {
   requireAuth,
   requireAdmin,
   verifyJwtToken,
+  tryGetRequestUser,
   parseCookies
 };

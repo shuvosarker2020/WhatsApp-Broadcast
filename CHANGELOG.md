@@ -2,6 +2,13 @@
 
 All notable changes to **WhatsBroadcast Enterprise** are tracked here and tagged in GitHub (`vX.Y.Z`).
 
+## [1.0.10] - 2026-12-31
+### Fixed
+- **Fixed `"Too many requests. Please slow down."` Login Block Under Multi-User / Office NAT Traffic**:
+  - Mounted `/api/auth` ahead of the general `apiLimiter` (and skipped `/auth` & `/health` in `apiLimiter`) so general dashboard/polling traffic can never block `/api/auth/login`.
+  - Switched `apiLimiter` (`max: Math.max(config.rateLimitMax, 3000)`) and `broadcastLimiter` (`max: 60/min`) from shared-IP keys to per-user (`user:<id>`) keys (`tryGetRequestUser` / `req.user`), and keyed `authLimiter` per `IP + username` (`max: 50` failed attempts per 15 min) so ~100 concurrent users behind one corporate NAT IP never lock out each other.
+  - Added frontend `scheduleRefreshGroupsData()` debouncing (`500ms`) and `2500ms` QR modal polling fallback in [public/js/app.js](public/js/app.js).
+
 ## [1.0.9] - 2026-12-31
 ### Added
 - **Automatic Synced WhatsApp Contacts (`whatsapp_contacts`)**:

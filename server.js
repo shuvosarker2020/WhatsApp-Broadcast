@@ -151,11 +151,13 @@ app.get('/api/health', (req, res) => {
   }
 });
 
-// Apply general API rate limiter across all API endpoints
+// Auth routes use their own per-IP+username authLimiter so general API traffic never blocks logins
+app.use('/api/auth', authRoutes);
+
+// Apply general API rate limiter across remaining API endpoints (keyed per authenticated user)
 app.use('/api', apiLimiter);
 
-// API Routes
-app.use('/api/auth', authRoutes);
+// Protected API Routes
 app.use('/api/templates', templateRoutes);
 app.use('/api/groups', groupRoutes);
 app.use('/api/broadcast', broadcastRoutes);

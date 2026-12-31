@@ -82,5 +82,5 @@ module.exports = {
   maxBroadcastConcurrency: Math.min(Math.max(parseInt(process.env.MAX_BROADCAST_CONCURRENCY, 10) || 50, 1), 100),
   maxConcurrentJobs: Math.min(Math.max(parseInt(process.env.MAX_CONCURRENT_JOBS, 10) || 25, 1), 100),
   rateLimitWindowMs: parseInt(process.env.RATE_LIMIT_WINDOW_MS, 10) || 15 * 60 * 1000,
-  rateLimitMax: parseInt(process.env.RATE_LIMIT_MAX, 10) || 1000,
+  rateLimitMax: parseInt(process.env.RATE_LIMIT_MAX, 10) || 3000,
 };
