@@ -856,6 +856,28 @@
           </div>
 
           <div class="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
+            <div class="p-4 border-b border-slate-100 bg-slate-50/50 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
+              <div class="font-bold text-xs uppercase tracking-wider text-slate-600">System Accounts (Created Login Users)</div>
+              <div class="text-[11px] text-slate-400">Only System Admin can change user names, reset passwords, or activate/deactivate accounts.</div>
+            </div>
+            <div class="overflow-x-auto">
+              <table class="w-full text-left text-sm">
+                <thead class="bg-slate-50 text-[11px] font-bold text-slate-500 uppercase tracking-wider border-b border-slate-200">
+                  <tr>
+                    <th class="px-4 py-3">ID</th>
+                    <th class="px-4 py-3">Display Name</th>
+                    <th class="px-4 py-3">Username</th>
+                    <th class="px-4 py-3">Role</th>
+                    <th class="px-4 py-3">Status</th>
+                    <th class="px-4 py-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="users-table-body"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
             <div class="p-4 border-b border-slate-100 bg-slate-50/50 flex items-center justify-between">
               <div>
                 <div class="font-bold text-xs uppercase tracking-wider text-slate-500">Live WhatsApp Sessions (All Users)</div>
@@ -877,27 +899,6 @@
                   </tr>
                 </thead>
                 <tbody id="wa-sessions-table-body"></tbody>
-              </table>
-            </div>
-          </div>
-
-          <div class="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
-            <div class="p-4 border-b border-slate-100 bg-slate-50/50 font-bold text-xs uppercase tracking-wider text-slate-500">
-              System Accounts
-            </div>
-            <div class="overflow-x-auto">
-              <table class="w-full text-left text-sm">
-                <thead class="bg-slate-50 text-[11px] font-bold text-slate-500 uppercase tracking-wider border-b border-slate-200">
-                  <tr>
-                    <th class="px-4 py-3">ID</th>
-                    <th class="px-4 py-3">Display Name</th>
-                    <th class="px-4 py-3">Username</th>
-                    <th class="px-4 py-3">Role</th>
-                    <th class="px-4 py-3">Status</th>
-                    <th class="px-4 py-3 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody id="users-table-body"></tbody>
               </table>
             </div>
           </div>
@@ -1177,49 +1178,6 @@
           </button>
           <button type="submit" class="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition cursor-pointer">
             Save Group
-          </button>
-        </div>
-      </form>
-    </div>
-  </div>
-
-
-  <!-- ============================================================= -->
-  <!-- MODAL: EDIT GROUP -->
-  <!-- ============================================================= -->
-  <div id="edit-group-modal" class="hidden fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="w-full max-w-md bg-white rounded-3xl p-6 shadow-2xl border border-slate-200">
-      <div class="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
-        <h3 class="font-extrabold text-slate-900 text-base">Edit WhatsApp Group</h3>
-        <button type="button" data-action="close-edit-group-modal" class="text-slate-400 hover:text-slate-700 text-lg cursor-pointer">✕</button>
-      </div>
-
-      <form id="edit-group-form" class="space-y-4">
-        <input id="edit-group-id" type="hidden">
-        <div>
-          <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">Group Name</label>
-          <input id="edit-group-name" type="text" required
-                 class="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none">
-        </div>
-
-        <div>
-          <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">WhatsApp JID</label>
-          <input id="edit-group-jid" type="text"
-                 class="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm font-mono focus:outline-none">
-        </div>
-
-        <div>
-          <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">Category</label>
-          <input id="edit-group-category" type="text"
-                 class="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none">
-        </div>
-
-        <div class="pt-3 border-t border-slate-100 flex justify-end gap-2">
-          <button type="button" data-action="close-edit-group-modal" class="px-4 py-2 rounded-xl text-slate-600 text-xs font-bold hover:bg-slate-100 cursor-pointer">
-            Cancel
-          </button>
-          <button type="submit" class="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition cursor-pointer">
-            Update Group
           </button>
         </div>
       </form>

@@ -2,6 +2,12 @@
 
 All notable changes to **WhatsBroadcast Enterprise** are tracked here and tagged in GitHub (`vX.Y.Z`).
 
+## [1.0.12] - 2026-12-31
+### Changed
+- **Focused User Edit Strictly on Created Login Accounts**:
+  - Removed the **Edit** button and modal (`#edit-group-modal`) from WhatsApp Groups in **Groups & Contacts Directory** so WhatsApp groups remain read/sync/remove only.
+  - Placed **System Accounts (Created Login Users)** at the top of **Security & User Management** (above **Live WhatsApp Sessions**) with **`✏️ Edit / Reset`** shown directly on created login user rows for instant access to Display Name change and Password Reset by Sys Admin.
+
 ## [1.0.11] - 2026-12-31
 ### Added
 - **Admin-Only Edit User & Password Reset (`PUT /api/auth/users/:id`)**:

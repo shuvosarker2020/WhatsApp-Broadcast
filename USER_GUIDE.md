@@ -1,6 +1,6 @@
 # WhatsBroadcast — Quick Step-by-Step User Guide
 
-A simple, everyday guide for **Staff (Users)** and **Admins** (`v1.0.11`). Works on computer and mobile browsers.
+A simple, everyday guide for **Staff (Users)** and **Admins** (`v1.0.12`). Works on computer and mobile browsers.
 
 ---
 
@@ -105,7 +105,7 @@ Under **STEP 2**, you can pick **Groups**, **Synced WhatsApp Contacts**, **Typed
 ### 2. Create, Edit, Reset Password, or Disable Staff Logins
 1. Open **Security & Audit** -> click **`➕ Add User`**.
 2. Enter **Display Name**, **Username**, **Role** (`Normal User` or `Admin`), and **Password** (8+ characters) -> **Create User**.
-3. To **change a user's name or reset their password** *(Sys Admin only)*: click **Edit** next to the user in **System Accounts** -> update **Display Name** / **Username** / **Role** and/or type a new password (leave password blank to keep their old password) -> click **Save Changes**.
+3. To **change a created user's name or reset their password** *(Sys Admin only)*: click **`✏️ Edit / Reset`** next to the created user at the top of **Security & Audit** under **System Accounts** -> update **Display Name** / **Username** / **Role** and/or type a new password (leave password blank to keep their old password) -> click **Save Changes**.
 4. Click **Deactivate** / **Activate** anytime in **System Accounts** to block or allow access.
 
 ---

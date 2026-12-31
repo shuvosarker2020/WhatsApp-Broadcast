@@ -225,7 +225,6 @@ const App = {
         else if (action === 'close-quick-paste-modal') { e.preventDefault(); this.closeQuickPasteModal(); }
         else if (action === 'open-add-group-modal') { e.preventDefault(); this.openAddGroupModal(); }
         else if (action === 'close-add-group-modal') { e.preventDefault(); this.closeAddGroupModal(); }
-        else if (action === 'close-edit-group-modal') { e.preventDefault(); this.closeEditGroupModal(); }
         else if (action === 'open-import-groups-modal') { e.preventDefault(); this.openImportGroupsModal(); }
         else if (action === 'close-import-groups-modal') { e.preventDefault(); this.closeImportGroupsModal(); }
         else if (action === 'sync-groups') { e.preventDefault(); this.syncLiveGroups(); }
@@ -265,11 +264,6 @@ const App = {
           e.preventDefault();
           const id = parseInt(actionEl.getAttribute('data-id'), 10);
           if (!isNaN(id)) this.deleteTemplate(id);
-        }
-        else if (action === 'edit-group') {
-          e.preventDefault();
-          const id = parseInt(actionEl.getAttribute('data-id'), 10);
-          if (!isNaN(id)) this.openEditGroupModal(id);
         }
         else if (action === 'delete-group') {
           e.preventDefault();
@@ -516,7 +510,6 @@ const App = {
     bindSubmit('save-template-form', this.submitSaveAsTemplate);
     bindSubmit('quick-paste-form', this.submitQuickPaste);
     bindSubmit('add-group-form', this.submitAddGroup);
-    bindSubmit('edit-group-form', this.submitEditGroup);
     bindSubmit('create-template-form', this.submitCreateTemplate);
     bindSubmit('edit-template-form', this.submitEditTemplate);
     bindSubmit('import-groups-form', this.submitImportGroups);
@@ -2633,9 +2626,6 @@ const App = {
           <span class="px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-700">${escapeHtml(g.category || 'General')}</span>
         </td>
         <td class="px-4 py-3 text-right whitespace-nowrap">
-          <button type="button" data-action="edit-group" data-id="${g.id}" class="text-purple-600 hover:text-purple-800 text-xs font-semibold px-2 py-1 rounded hover:bg-purple-50 transition mr-1 cursor-pointer">
-            Edit
-          </button>
           <button type="button" data-action="delete-group" data-id="${g.id}" class="text-rose-600 hover:text-rose-800 text-xs font-semibold px-2 py-1 rounded hover:bg-rose-50 transition cursor-pointer">
             Remove
           </button>
@@ -2797,43 +2787,6 @@ const App = {
 
       this.renderBroadcastGroups();
       this.filterGroupsDirectory();
-    } catch (err) {
-      this.showToast(err.message, 'error');
-    }
-  },
-
-  openEditGroupModal(id) {
-    const group = this.state.groups.find(g => g.id === id);
-    if (!group) return;
-
-    document.getElementById('edit-group-id').value = group.id;
-    document.getElementById('edit-group-name').value = group.group_name;
-    document.getElementById('edit-group-jid').value = group.group_jid || '';
-    document.getElementById('edit-group-category').value = group.category || 'General';
-
-    const modal = document.getElementById('edit-group-modal');
-    if (modal) modal.classList.remove('hidden');
-  },
-
-  closeEditGroupModal() {
-    const modal = document.getElementById('edit-group-modal');
-    if (modal) modal.classList.add('hidden');
-  },
-
-  async submitEditGroup(event) {
-    event.preventDefault();
-    const id = document.getElementById('edit-group-id').value;
-    const name = document.getElementById('edit-group-name')?.value.trim();
-    const jid = document.getElementById('edit-group-jid')?.value.trim();
-    const cat = document.getElementById('edit-group-category')?.value.trim() || 'General';
-
-    if (!name) return;
-
-    try {
-      const res = await API.updateGroup(id, { groupName: name, groupJid: jid, category: cat });
-      this.showToast(res.message, 'success');
-      this.closeEditGroupModal();
-      await this.refreshGroupsData();
     } catch (err) {
       this.showToast(err.message, 'error');
     }
@@ -3254,14 +3207,14 @@ const App = {
           </span>
         </td>
         <td class="px-4 py-3 text-right whitespace-nowrap">
-          <button type="button" data-action="open-edit-user-modal" data-id="${u.id}"
-                  class="text-purple-600 hover:text-purple-800 hover:bg-purple-50 text-xs font-semibold px-2 py-1 rounded transition mr-1 cursor-pointer">
-            Edit
-          </button>
           ${
             u.id === this.state.user.id
               ? `<span class="text-xs text-slate-400 italic">Current User</span>`
               : `
+            <button type="button" data-action="open-edit-user-modal" data-id="${u.id}"
+                    class="text-purple-600 hover:text-purple-800 hover:bg-purple-50 text-xs font-semibold px-2.5 py-1 rounded transition mr-1 cursor-pointer">
+              ✏️ Edit / Reset
+            </button>
             <button type="button" data-action="toggle-user-status" data-id="${u.id}" data-next-active="${u.is_active ? 0 : 1}"
                     class="text-xs font-semibold px-2 py-1 rounded transition cursor-pointer ${
                       u.is_active ? 'text-amber-700 hover:bg-amber-50' : 'text-emerald-700 hover:bg-emerald-50'
