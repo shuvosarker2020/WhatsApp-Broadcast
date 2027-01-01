@@ -708,8 +708,94 @@ async function runTests() {
     });
     console.log('✓ Admin-only change-password & RBAC verified.');
 
+    // 17. Test History & Reports Preservation After Deleting a Template
+    console.log('Testing broadcast history, itemized logs & CSV preservation after template deletion...');
+    const tempTplForm = new FormData();
+    tempTplForm.append('title', 'Temporary Campaign To Delete');
+    tempTplForm.append('messageType', 'text');
+    tempTplForm.append('contentText', 'Temporary message whose history must survive template deletion');
+    tempTplForm.append('assignedUserIds', JSON.stringify([normalUserId]));
+
+    const tempTplRes = await request('/api/templates', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: tempTplForm
+    });
+    if (!tempTplRes.ok || !tempTplRes.json.templateId) {
+      throw new Error(`Failed creating temporary template: ${JSON.stringify(tempTplRes.json)}`);
+    }
+    const tempTemplateId = tempTplRes.json.templateId;
+
+    const tempBroadcastRes = await request('/api/broadcast/start', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${userToken}` },
+      body: JSON.stringify({
+        templateId: tempTemplateId,
+        groupIds: [targetGroups[0]],
+        delayMs: 0,
+        concurrency: 1
+      })
+    });
+    if (!tempBroadcastRes.ok) {
+      throw new Error(`Temporary template broadcast failed: ${JSON.stringify(tempBroadcastRes.json)}`);
+    }
+    const preservedJobId = tempBroadcastRes.json.job.id;
+
+    let tempJobDone = false;
+    for (let i = 0; i < 20; i++) {
+      await new Promise(r => setTimeout(r, 400));
+      const st = await request(`/api/broadcast/status/${preservedJobId}`, {
+        headers: { Authorization: `Bearer ${userToken}` }
+      });
+      if (st.ok && st.json.job.status === 'completed') {
+        tempJobDone = true;
+        break;
+      }
+    }
+    if (!tempJobDone) throw new Error(`Broadcast job #${preservedJobId} did not finish cleanly.`);
+
+    // Now DELETE the template
+    const delTplRes = await request(`/api/templates/${tempTemplateId}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    if (!delTplRes.ok) {
+      throw new Error(`Template deletion failed: ${JSON.stringify(delTplRes.json)}`);
+    }
+
+    const deletedTplGet = await request(`/api/templates/${tempTemplateId}`, {
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    if (deletedTplGet.status !== 404) {
+      throw new Error(`Expected 404 for deleted template, got ${deletedTplGet.status}`);
+    }
+
+    // Verify Job #preservedJobId, itemized logs & CSV report STILL exist in History & Reports!
+    const historyAfterDelete = await request('/api/history/jobs', {
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    const preservedJob = historyAfterDelete.json.jobs.find(j => j.id === preservedJobId);
+    if (!preservedJob || preservedJob.template_title !== 'Temporary Campaign To Delete' || preservedJob.template_id !== null) {
+      throw new Error(`History job lost or malformed after template deletion: ${JSON.stringify(preservedJob)}`);
+    }
+
+    const preservedLogsRes = await request(`/api/history/jobs/${preservedJobId}/logs`, {
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    if (!preservedLogsRes.ok || preservedLogsRes.json.logs.length !== 1) {
+      throw new Error(`Expected 1 preserved delivery log after template deletion, got: ${JSON.stringify(preservedLogsRes.json)}`);
+    }
+
+    const preservedCsvRes = await request(`/api/history/export/${preservedJobId}`, {
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    if (preservedCsvRes.status !== 200 || !preservedCsvRes.text.includes('success')) {
+      throw new Error(`Expected preserved CSV export after template deletion, got status=${preservedCsvRes.status}`);
+    }
+    console.log('✓ Broadcast history, itemized logs & CSV export preserved after template deletion.');
+
     console.log('\n=======================================================');
-    console.log('🎉 ALL 16 MULTI-SESSION, CONTACTS, USER-EDIT & SECURITY TESTS PASSED!');
+    console.log('🎉 ALL 17 MULTI-SESSION, CONTACTS, HISTORY-RETENTION & SECURITY TESTS PASSED!');
     console.log('=======================================================');
     process.exit(0);
 

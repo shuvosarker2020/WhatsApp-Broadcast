@@ -2915,11 +2915,14 @@ const App = {
       <tr class="hover:bg-slate-50 transition border-b border-slate-100">
         <td class="px-4 py-3 font-mono text-xs font-bold text-slate-800">#${j.id}</td>
         <td class="px-4 py-3">
-          <div class="font-semibold text-slate-900 text-sm">${escapeHtml(j.template_title)}</div>
+          <div class="font-semibold text-slate-900 text-sm">
+            ${escapeHtml(j.template_title)}
+            ${j.template_id === null ? '<span class="ml-1.5 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 align-middle">Deleted</span>' : ''}
+          </div>
           <div class="text-[10px] text-slate-400 uppercase font-mono">${escapeHtml(j.message_type)}</div>
         </td>
         <td class="px-4 py-3 text-xs text-slate-600">
-          <div>${escapeHtml(j.sender_name)}</div>
+          <div>${escapeHtml(j.sender_name || 'Deleted User')}</div>
           ${j.sender_phone ? `<div class="text-[10px] font-mono text-slate-400">${escapeHtml(j.sender_phone)}</div>` : ''}
         </td>
         <td class="px-4 py-3 text-xs font-mono">

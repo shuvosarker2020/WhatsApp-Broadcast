@@ -352,11 +352,21 @@ router.put('/:id', requireAdmin, templateUpload, (req, res) => {
   }
 });
 
-// DELETE /api/templates/:id: Delete template (ADMIN ONLY)
+// DELETE /api/templates/:id: Delete template (ADMIN ONLY) while keeping historical broadcast jobs & logs intact
 router.delete('/:id', requireAdmin, (req, res) => {
   const template = db.prepare('SELECT * FROM templates WHERE id = ?').get(req.params.id);
   if (!template) {
     return res.status(404).json({ success: false, message: 'Template not found.' });
+  }
+
+  const activeUsingTpl = db.prepare(
+    "SELECT COUNT(*) as cnt FROM broadcast_jobs WHERE template_id = ? AND status IN ('queued', 'running')"
+  ).get(template.id).cnt;
+  if (activeUsingTpl > 0) {
+    return res.status(400).json({
+      success: false,
+      message: 'Cannot delete a template while a broadcast using it is queued or running.'
+    });
   }
 
   if (template.file_path && fs.existsSync(template.file_path)) {
@@ -371,7 +381,7 @@ router.delete('/:id', requireAdmin, (req, res) => {
   db.prepare('DELETE FROM templates WHERE id = ?').run(template.id);
   logAuditEvent(req.user.id, req.user.username, 'TEMPLATE_DELETED', `Deleted template "${template.title}" (#${template.id})`, req.ip);
 
-  res.json({ success: true, message: 'Template deleted successfully.' });
+  res.json({ success: true, message: 'Template deleted successfully. Broadcast history has been preserved.' });
 });
 
 module.exports = router;

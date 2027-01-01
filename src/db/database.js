@@ -93,11 +93,11 @@ function initializeDatabase() {
       UNIQUE(user_id, contact_jid)
     );
 
-    -- Broadcast Jobs
+    -- Broadcast Jobs (template_id becomes NULL if template is deleted so historical reports remain intact)
     CREATE TABLE IF NOT EXISTS broadcast_jobs (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       user_id INTEGER NOT NULL,
-      template_id INTEGER NOT NULL,
+      template_id INTEGER,
       template_title TEXT NOT NULL,
       message_type TEXT NOT NULL,
       sender_phone TEXT,
@@ -108,7 +108,7 @@ function initializeDatabase() {
       started_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       completed_at DATETIME,
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
-      FOREIGN KEY (template_id) REFERENCES templates(id) ON DELETE CASCADE
+      FOREIGN KEY (template_id) REFERENCES templates(id) ON DELETE SET NULL
     );
 
     -- Itemized Broadcast Logs (Historical Information for each group delivery)
@@ -192,6 +192,47 @@ function initializeDatabase() {
   const logCols = db.prepare('PRAGMA table_info(broadcast_logs)').all();
   if (!logCols.some(c => c.name === 'recipient_type')) {
     db.exec("ALTER TABLE broadcast_logs ADD COLUMN recipient_type TEXT NOT NULL DEFAULT 'group';");
+  }
+
+  // Migrate existing broadcast_jobs table cleanly so deleting a template sets template_id = NULL instead of wiping history
+  const jobFks = db.prepare('PRAGMA foreign_key_list(broadcast_jobs)').all();
+  const templateFk = jobFks.find(fk => fk.from === 'template_id');
+  if (templateFk && String(templateFk.on_delete).toUpperCase() !== 'SET NULL') {
+    db.pragma('foreign_keys = OFF');
+    const migrateJobs = db.transaction(() => {
+      db.exec(`
+        CREATE TABLE broadcast_jobs_migrated (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id INTEGER NOT NULL,
+          template_id INTEGER,
+          template_title TEXT NOT NULL,
+          message_type TEXT NOT NULL,
+          sender_phone TEXT,
+          total_groups INTEGER NOT NULL DEFAULT 0,
+          success_count INTEGER NOT NULL DEFAULT 0,
+          fail_count INTEGER NOT NULL DEFAULT 0,
+          status TEXT NOT NULL CHECK(status IN ('queued', 'running', 'completed', 'failed', 'cancelled')),
+          started_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+          completed_at DATETIME,
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+          FOREIGN KEY (template_id) REFERENCES templates(id) ON DELETE SET NULL
+        );
+        INSERT INTO broadcast_jobs_migrated (
+          id, user_id, template_id, template_title, message_type, sender_phone,
+          total_groups, success_count, fail_count, status, started_at, completed_at
+        )
+        SELECT
+          id, user_id, template_id, template_title, message_type, sender_phone,
+          total_groups, success_count, fail_count, status, started_at, completed_at
+        FROM broadcast_jobs;
+        DROP TABLE broadcast_jobs;
+        ALTER TABLE broadcast_jobs_migrated RENAME TO broadcast_jobs;
+        CREATE INDEX IF NOT EXISTS idx_broadcast_jobs_user ON broadcast_jobs(user_id);
+      `);
+    });
+    migrateJobs();
+    db.pragma('foreign_keys = ON');
+    console.log('[DB] Migrated broadcast_jobs foreign key to preserve broadcast history when templates are deleted');
   }
 
   // Seed default Admin & Dispatcher if no users exist

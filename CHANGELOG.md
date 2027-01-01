@@ -2,6 +2,12 @@
 
 All notable changes to **WhatsBroadcast Enterprise** are tracked here and tagged in GitHub (`vX.Y.Z`).
 
+## [1.0.15] - 2027-01-01
+### Fixed
+- **Preserved Broadcast History & Reports After Deleting Templates**:
+  - Updated `broadcast_jobs.template_id` foreign key from `ON DELETE CASCADE` to `ON DELETE SET NULL` (and made `template_id` nullable) in [src/db/database.js](src/db/database.js), with automatic non-destructive startup migration (`broadcast_jobs_migrated`) for existing databases so previously sent jobs, delivery receipts (`broadcast_logs`), and CSV exports are never deleted when a template is removed.
+  - Added an active-job guard in `DELETE /api/templates/:id` ([src/routes/templateRoutes.js](src/routes/templateRoutes.js)) preventing deletion while a queued/running broadcast is actively using that template, and added a `Deleted` badge next to removed templates in **History & Reports** ([public/js/app.js](public/js/app.js)).
+
 ## [1.0.14] - 2026-12-31
 ### Added
 - **System Admin Change Password UI & RBAC (`PUT /api/auth/change-password`)**:

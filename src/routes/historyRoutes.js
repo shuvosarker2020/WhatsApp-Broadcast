@@ -13,7 +13,7 @@ router.get('/jobs', requireAdmin, (req, res) => {
            j.success_count, j.fail_count, j.status, j.started_at, j.completed_at,
            u.display_name as sender_name, u.username as sender_username
     FROM broadcast_jobs j
-    JOIN users u ON j.user_id = u.id
+    LEFT JOIN users u ON j.user_id = u.id
     WHERE 1=1
   `;
   const params = [];
